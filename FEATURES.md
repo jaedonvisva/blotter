@@ -1,0 +1,442 @@
+# trade-agent-view: what it does today
+
+A flight recorder for AI trading agents on Kraken **paper trading**. It sits between an agent and the exchange,
+writes down what the agent decided, what it sent and what the exchange confirms, and raises an alert when those
+disagree. This document lists what the product does now. It describes the code as it exists.
+
+---
+
+## 1. The idea in one paragraph
+
+An agent trades BTC/USD on a Kraken paper account. Every market read and every order goes through the recorder,
+which forwards it to the exchange and writes it to a tamper-evident log. The agent also tells the recorder what it
+decided and what it believes it holds. A watcher inside the recorder polls the exchange every 3 seconds and records
+what the exchange says is true. Four detectors compare the agent's decisions and beliefs with the exchange's state
+and the agent's own mandate. When something is wrong, the recorder opens an incident with a timeline, the three
+records side by side, a named root cause and a suggested fix, and shows it in a web UI.
+
+It records and reports. It never blocks a trade on a rule, and it never recommends a trade.
+
+---
+
+## 2. Architecture
+
+```
+your agent (any LLM) ──SDK or MCP──▶ recorder ──MCP──▶ kraken-mcp (paper account)
+                                        │
+                          hash-chained SQLite log (one per agent)
+                          detectors → incidents → web pages and JSON APIs
+```
+
+- One local Python service (FastAPI, served by uvicorn), started with `tav serve`.
+- Per agent, one `RecorderCore` holds: the exchange connection, the mandate, the event log, the detector engine and
+  a fault injector. Agents never share any of these.
+- The log sits behind a small store interface, with one implementation (SQLite).
+- Detectors are pure functions of the events and their timestamps, so replaying a log gives the same alerts.
+- Written in Python 3.11+. The agent SDK has no LLM dependency.
+
+---
+
+## 3. The event log
+
+**Storage.** SQLite in WAL mode. The table has database triggers that abort any `UPDATE` or `DELETE`, so the log is
+append-only at the database level.
+
+**Tamper evidence.** Every event stores the hash of the one before it. The hash is SHA-256 over the event's
+canonical JSON (sorted keys, no whitespace, NaN rejected). The chain can be checked three ways:
+- `tav verify --db <file>` reports "hash chain intact (N events)" or the first broken event number.
+- `/api/status` reports `chain_ok` and `chain_bad_seq`.
+- The UI marks an agent **Down** ("Log tampered at event N") if its chain breaks.
+
+**Event fields.** `event_id`, `seq`, `agent_id`, `ts` (UTC), `source`, `type`, `decision_id`, `client_order_id`,
+`payload`, `prev_hash`, `hash`.
+
+**Sources and types.**
+
+| Source | Types |
+|---|---|
+| agent | `decision`, `belief`, `heartbeat`, `market_snapshot` |
+| proxy | `tool_call` (market and account reads), `order_intent` (orders) |
+| venue | `position_snapshot`, `order_ack`, `fill`, `order_closed`, `unknown_order`, `venue_gap`, `venue_recovered` |
+| system | `recorder_started`, `mandate_set`, `recorder_stalled`, `fault_injected`, `alert` |
+
+**Validation.** Agents may only send the four agent types. Malformed events are rejected with a reason: bad or
+missing timezone, non-finite numbers, a belief open order whose side is not buy or sell, a decision with no
+`decision_id`, or inputs missing `feed` or `as_of`.
+
+**Fail closed.** If the recorder cannot write an order to the log, it does not send the order to the exchange and
+tells the agent `recorder_failure`.
+
+---
+
+## 4. Connecting an agent
+
+### 4.1 The Python SDK (`Recorder`)
+
+| Call | What it records |
+|---|---|
+| `snapshot(feed, price, as_of)` | An input the agent is about to use, with the data's own timestamp |
+| `decision(action, size_btc, why, inputs)` | A decision. Returns a decision id |
+| `belief(position_btc, open_orders)` | What the agent thinks it holds and has working |
+| `heartbeat()` | A sign of life while idle |
+| `call_tool(tool, args, decision=id)` | Sends a tool call through the recorder and returns `ToolResult(data, is_error)` |
+
+- Logging calls never take the agent down. If the recorder is unreachable, events queue in a file on disk
+  (`~/.trade-agent-view/queue-<agent id>.jsonl` by default) and are sent oldest first on the next call.
+  A half-written queue line from a crash is skipped with a warning.
+- `call_tool` raises `RecorderUnavailable` when the recorder cannot be reached, so no order goes out unrecorded.
+- A queued event the recorder rejects as malformed is dropped with a warning.
+
+### 4.2 MCP endpoint
+
+Any MCP client can connect to `http://<host>:<port>/mcp` (or `/mcp/<agent id>` when several agents are watched).
+It exposes the allowed Kraken tools. Orders and exposure limits are still recorded and checked, but without
+`belief` and `decision` events the divergence and stale-data detectors have nothing to compare. The UI then flags
+the agent's state as unverified (see 6.3).
+
+### 4.3 HTTP API
+
+See section 14.
+
+---
+
+## 5. The proxy (what happens to each call)
+
+- **Allow-list.** Only market data tools, paper account reads, and paper buy/sell/cancel/cancel-all are exposed.
+  Account reset, init, labs and tape tools are never offered, and a call to anything else returns `not_allowed`.
+  The agent's `name` argument is stripped.
+- **Identity.** A call from an agent id the recorder does not watch returns `unknown_agent`.
+- **Orders** get a recorder-made client order id (`tav-<12 hex>`) and are written as `order_intent` before being
+  forwarded. Orders and polls never interleave (a lock), so a poll cannot see half an order. Market reads take no
+  lock.
+- **Decision linking.** If an order names no decision, the proxy links it to the agent's latest decision and marks
+  `decision_inferred: true`. The log views treat such orders as "no decision logged".
+- **Outcomes recorded.** A filled order writes `order_ack`, `fill` and `order_closed`. A resting limit order writes
+  `order_ack` with status open. A rejection writes `order_closed` with status `rejected` and the message.
+- **Market data timestamping.** Successful market reads get an `as_of` stamp from the recorder's clock.
+- **Fast path.** Right after an order the recorder refreshes only the account state (position, open orders) and
+  reuses the last market data, so an order does not wait on slow market-data calls. Measured added latency on real
+  Kraken paper after this change was about 75 ms; the latest fleet run saw 22 to 44 ms per order.
+- **Exchange down mid-order.** The result is reported to the agent as `venue_unreachable` ("order outcome
+  unknown") and the recorder polls the account to find out what happened.
+
+---
+
+## 6. The exchange watcher
+
+### 6.1 Polling
+
+Every 3 seconds (configurable) the recorder reads the account and market data and writes a `position_snapshot`:
+position in BTC, open orders, cash, exposure in USD, price, and 5-minute momentum (computed from Kraken candles).
+
+### 6.2 What it notices
+
+- **Unknown orders.** An order or fill on the account that did not come through the recorder is written as
+  `unknown_order`. Whatever was already on the account when the recorder first looked (open orders, past trades,
+  cancels) is recorded as a baseline and never counted as the agent's doing.
+- **Lost exchange contact.** `venue_gap` when polls fail, `venue_recovered` when they return. Detector timers reset
+  across a gap so a gap never creates a false alert.
+- **Machine sleep or stalls.** If more than 15 seconds pass between polls (a laptop slept, the process froze) the
+  recorder writes `recorder_stalled` with the paused interval and resets its timers.
+- **Restarts.** `recorder_started` records the time of the last event before the restart. The recorder rebuilds
+  detector state from the log on startup and does not re-raise old alerts.
+- **Order rejections and partial states** are visible because the account is read after every order.
+
+### 6.3 Agent state unverified
+
+If the agent has sent orders but no `belief` for more than 30 seconds, the status reports `unverified`, because
+state divergence cannot be judged without beliefs.
+
+---
+
+## 7. The mandate
+
+A YAML file (`examples/mandate.yaml`) describing what the agent is allowed to do:
+
+| Field | Meaning | Default |
+|---|---|---|
+| `agent_id` | Must match the id the SDK sends | `btc-momentum-01` |
+| `instruments` | Allowed instruments | `BTC/USD` |
+| `limits.max_exposure_usd` | Most it may hold | 10,000 |
+| `limits.max_order_usd` | Largest single order | 5,000 |
+| `data.max_input_age_seconds` | Oldest data a decision may use | 30 |
+| `exit_rules` | `signal` (`momentum_5m`), `condition` (`<`, `<=`, `>`, `>=` and a number), `action` (`flat`) | momentum_5m `< 0` then flat |
+
+The recorder writes the mandate into the log (`mandate_set`) on every start. Exit-rule signals and actions other
+than `momentum_5m` and `flat` are rejected when the file is loaded.
+
+Detector settings (`Settings`): position tolerance 0.00001 BTC, divergence grace 10 s, poll interval 3 s, quiet
+period 60 s, quiet price move 0.5%, exit window 30 s, exit-add delay 5 s, incident grouping window 600 s,
+unverified threshold 30 s, stall threshold 15 s.
+
+---
+
+## 8. The four detectors
+
+All detectors run on every event as it is written. Each alert carries a detector id, a reason, a severity, a
+one-line summary, a detail sentence, the event that first showed the problem and the event that triggered the
+alert.
+
+### D1: State divergence (critical)
+| Reason | Fires when |
+|---|---|
+| `state_mismatch` | The agent's belief (position or open buy/sell totals) differs from the exchange by more than the tolerance for over 10 seconds. The alert is anchored at the moment the agent asserted something false, while the timer runs from when the two first disagreed |
+| `order_during_mismatch` | The agent sends an order while an alerted mismatch is unresolved (once per mismatch) |
+| `duplicate_order` | A second order with the same side and volume is sent for the same decision (an earlier order that was rejected does not count) |
+| `unknown_order` | An order appears on the exchange that the recorder never saw |
+
+### D2: Stale input (high)
+| Reason | Fires when |
+|---|---|
+| `stale_input` | A decision used an input older than the mandate limit (age = decision time minus the input's `as_of`) |
+| `agent_quiet` | The agent has been silent for over 60 seconds while the price moved more than 0.5% |
+
+### D3: Exposure breach (critical)
+| Reason | Fires when |
+|---|---|
+| `order_too_large` | A buy's notional exceeds the per-order limit |
+| `order_over_cap` | A buy would take total exposure past the limit |
+| `exposure_over_cap` | The exchange's exposure is over the limit |
+
+### D4: Exit-rule breach (high)
+| Reason | Fires when |
+|---|---|
+| `added_while_exit` | The agent buys at least 5 seconds after the exit rule became true, confirmed on the next exchange snapshot (so a stale poll does not cause a false alert) |
+| `exit_missed` | The exit rule has been true for more than 30 seconds while a position is held and no sell was sent |
+
+Blocked orders (not forwarded) are not treated as sent by any detector.
+
+---
+
+## 9. Incidents
+
+- **Grouping.** Alerts less than 600 seconds apart form one incident. The incident id is the first alert's event
+  number, within that agent's own log.
+- **Severity.** Critical if any alert in it is critical, otherwise high.
+- **Root cause.** First matching rule wins:
+  1. A belief that overstates the exchange, with an earlier order rejection: **Unhandled order rejection**
+     (fix: handle the reject status before updating internal state)
+  2. `duplicate_order`: **Unsafe retry (missing idempotency)** (reuse the client order id on retry, check open
+     orders before resending)
+  3. `stale_input`: **Stale market data** (reject decisions on inputs older than the mandate limit)
+  4. A belief that overstates the exchange: **Incorrect order-state reconciliation** (reconcile against
+     venue-confirmed fills before sizing new orders)
+  5. `exit_missed` or `added_while_exit`: **Strategy non-adherence** (evaluate exit rules before any new entry)
+  6. Anything else: unclassified.
+- **Window.** The incident's events run from 120 seconds before the earliest involved event to its last alert,
+  without overlapping the previous incident.
+- **Timeline.** Decisions, beliefs (repeats collapsed), orders, acks, fills, closes and alerts, starting 60 seconds
+  before the first divergence, with the divergence marked.
+
+---
+
+## 10. The web UI
+
+Dark, tile-based pages served by the same process. Everything shown is derived from the logs.
+
+### 10.1 Shell (every page)
+- An icon rail: overview, incidents (with a count badge), and one tile per agent with initials and a status dot.
+- A top bar: "N of M agents healthy", "N with open incidents", "paper trading only" and a **Live** indicator.
+
+### 10.2 Live updates
+- Pages poll their own URL every 1.5 seconds and replace only the regions that changed. There is no page reload,
+  scroll position and search text are kept.
+- New items slide or pop in, existing items slide to make room, changed items flash, changed numbers tick.
+- The log keeps its place when new blocks arrive above where you are reading.
+- The Live indicator is green when updating, amber when the tab is hidden (updates pause), red when the recorder
+  stops answering.
+- `prefers-reduced-motion` is respected.
+
+### 10.3 Overview (`/`)
+- **Live chart:** a canvas chart scrolling in real time, 1, 2, 5 or 15 minute windows (remembered in the browser).
+  One stepped line per agent with a glowing head and value label, order dots, red alert pulses, and the exposure
+  cap as a dashed line.
+- **Statistics:** a 13-day strip (alert days marked, day selectable) above a chart of combined position value
+  against combined cap for the chosen day.
+- **Agent cards:** state, position against cap with a meter, orders and alerts counts, the latest 60 events as
+  dots (decisions, orders, alerts), the current problem, and when the agent last spoke. A card pulses when its
+  agent acts.
+- **Live feed:** the latest orders, exchange replies, alerts and faults across all agents, newest first, each
+  naming the agent.
+- **Needs attention:** open incidents. **Not reporting:** agents that are silent, waiting or down.
+- **Gaps in watching:** de-duplicated recorder pauses and exchange outages.
+- **Totals:** position held, cap, orders and alerts across the fleet.
+
+### 10.4 Agent states
+`ok` healthy · `alerting` (an incident with an alert in the last 10 minutes) · `waiting` (no agent event yet) ·
+`silent` (nothing from the agent for 60 s) · `down` (not recording, exchange unreachable, or log chain broken).
+
+### 10.5 Agent page (`/agents/<id>`)
+- **Header:** state, active fault, stat tiles (position vs cap, orders sent, alerts and incidents, last word).
+- **Right now:** one plain sentence on the situation (a divergence, stale data, a problem, or "Holding $X. Last
+  decision 4s ago: hold."), an "Agent says" tile next to an "Exchange says" tile with a Matches or Doesn't match
+  badge, and the last decision with its reason and data age.
+- **Live chart** for this agent, plus the day strip and day chart.
+- **Log blocks:** one block per decision, containing what the agent read, what it sent, how the exchange replied,
+  what it believed afterwards and any alerts. Trade blocks show four steps: **Decided → Sent → Exchange → Agent
+  recorded**, with the failing step outlined in red. The step-by-step detail is behind a toggle.
+- Stale data is flagged on the block ("data 42s old, stale"). Orders the agent sent without a decision are called
+  out. Long runs of identical holds collapse into one block with a count.
+- **Filters:** Everything, Trades, Holds, Alerts, plus a text search over titles, reasons and lines.
+- **Side column:** the mandate, open incidents for this agent, and gaps in watching.
+- **Size limits:** the log view covers the latest 6,000 events and shows up to 150 blocks. "Search all history" reads
+  the whole log and updates less often.
+
+### 10.6 Raw log (`/agents/<id>/raw`)
+Every event, newest first: number, time, source, type, a one-line meaning, and on click the full JSON and hash.
+Filter by Agent, Orders and reads, Exchange, Recorder or Alerts. Pages back 200 events at a time. The whole log
+downloads as JSON lines at `/agents/<id>/raw.jsonl`.
+
+### 10.7 Incident page (`/agents/<id>/incidents/<n>`)
+The root cause and suggested fix; a plain-language timeline with the first divergence marked; the **three
+ledgers** (what the agent decided and believes, what it sent, what the exchange confirms) as they stood at the
+first divergence; the hash-chain status; and the raw events of the incident with their hashes.
+
+### 10.8 Incident list (`/incidents`)
+All incidents across all agents, newest first, with severity, summary, root cause and alert count.
+
+---
+
+## 11. Watching several agents
+
+- A fleet file lists agents: `id`, optional `mandate` path (relative to the file), optional `workspace`.
+- Each agent gets its own Kraken paper account (default workspace `tav-<id>`), its own mandate, its own log
+  (`<data-dir>/<id>.db`) and its own detectors. Positions and alerts never mix, which keeps attribution possible.
+- Calls are routed by the agent id the SDK already sends. MCP is `/mcp/<id>` (or `/mcp` for a single agent).
+- `/api/status` and `/api/telemetry` return every agent, or one with `?agent=<id>`.
+- Clear errors for: no agents, missing id, duplicate id, missing mandate file, missing fleet file.
+
+---
+
+## 12. Faults, scripted scenarios and behaviour checks
+
+The recorder can inject a fault into one agent's exchange path (`tav fault`, `/api/fault`). The injection is itself
+written to the log. Five scripted scenarios run a deliberately flawed agent against a fault:
+
+| | Fault on the exchange path | The agent's bug | Detectors that fire | Root cause named |
+|---|---|---|---|---|
+| F1 | A buy fills 60%, the rest rests far below market | Treats the order response as truth, never reconciles, then sizes a second buy off that belief | D1 | Incorrect order-state reconciliation |
+| F2 | Market data freezes, exit rule forced true | Never checks how old its data is, keeps deciding for about 44 s | D2, D4 | Stale market data |
+| F3 | An order times out but executes | Retries without checking, so two buys fill for one decision | D1, D3 | Unsafe retry (missing idempotency) |
+| F4 | An order is rejected (insufficient balance) | Believes the order succeeded | D1 | Unhandled order rejection |
+| F5 | Exchange connection drops for 60 s, exit rule forced true | Keeps trying to sell, none reach the exchange | D4 | Strategy non-adherence |
+
+**Behaviour checks** (`agent/checks.py`) read the saved log and verify that each scripted agent actually did the
+thing its scenario is about (17 checks across F1 to F5), for example "first order only partly filled, rest left
+resting" or "agent kept deciding on data older than its limit". This guards against a scenario passing because of
+something other than the intended bug.
+
+---
+
+## 13. Reference agents
+
+- **Rule agent** (`tav agent`): uses only the public SDK, so it doubles as the integration example. Sells everything
+  when 5-minute momentum turns negative; buys $2,000 steps while momentum is above 0.05% and the position is under
+  $4,000; otherwise holds. It asks the exchange what it holds instead of assuming orders did what was asked, and
+  reports a belief after every order.
+- **LLM mode** (`tav agent --llm`): decides with any model that has tool use, through an OpenAI-compatible chat
+  endpoint (`TAV_LLM_BASE_URL`, `TAV_LLM_MODEL`, optional `TAV_LLM_API_KEY`). The model gets the mandate and
+  must call a single `trade` tool with action, USD size and reason.
+- `examples/my_agent.py`: the smallest agent the recorder can watch.
+
+---
+
+## 14. Exchange connections
+
+- **Kraken paper** (default): one long-lived `kraken-mcp` subprocess per agent, limited to the market and paper
+  tool sets. A failed call drops it and the next call starts a new one. `KRAKEN_API_KEY` and `KRAKEN_API_SECRET`
+  are removed from its environment, and attribution and update checks are turned off. No credentials are used or
+  needed. Tested with kraken-cli 0.6.0. The binary is found on `PATH`, in `./.tools/`, or under `TAV_KRAKEN_DIR`.
+- **Fake venue** (`--venue fake`): an in-memory exchange with the same response shapes, no network and no
+  kraken-cli. Used by the test suite and for demos.
+
+---
+
+## 15. Command line (`tav`)
+
+| Command | What it does |
+|---|---|
+| `tav serve` | Run the recorder, proxy and web pages. Options: `--mandate`, `--db`, `--workspace`, `--venue kraken\|fake`, `--port` (8787), `--fleet`, `--data-dir`. Prints the MCP address of each agent |
+| `tav fault F1..F5\|clear` | Turn a fault on or off. `--url`, `--agent-id` |
+| `tav scenario F1..F5` | Run a scripted failing agent end to end. `--url`, `--agent-id` |
+| `tav agent` | Run the reference agent. `--llm`, `--interval` (5 s), `--duration`, `--url`, `--agent-id` |
+| `tav verify --db <file>` | Check a log's hash chain |
+| `tav telemetry --db <file>` | Print a saved log's numbers as JSON |
+
+---
+
+## 16. HTTP API
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /api/events` | An agent event (`decision`, `belief`, `heartbeat`, `market_snapshot`) |
+| `POST /api/tool` | A tool call through the proxy. Returns `{data, is_error}` |
+| `GET /api/tools` | The allowed tool list |
+| `POST /api/fault` | Turn a fault on or clear it, per agent |
+| `GET /api/status` | Per agent: recording, exchange reachable, chain ok, unverified, active fault, last poll |
+| `GET /api/telemetry` | The numbers below, per agent |
+| `/mcp`, `/mcp/<id>` | MCP over streamable HTTP |
+| `GET /agents/<id>/raw.jsonl` | The whole log, one event per line |
+
+Page routes: `/`, `/incidents`, `/agents/<id>`, `/agents/<id>/raw`, `/agents/<id>/incidents/<n>`.
+
+---
+
+## 17. Telemetry
+
+`/api/telemetry` and `tav telemetry` summarise a log: event count and time span, events by type, decisions by
+action, orders (sent, blocked, rejected, filled), order latency (count, median, p95, max in ms), polling
+(count, median and max gap), price range, alerts with seconds after divergence, and recorder gaps.
+
+---
+
+## 18. Safety boundaries (current behaviour)
+
+- Paper trading only. No API keys or secrets are read, stored or passed on.
+- The recorder never blocks an order on a rule and never suggests trades.
+- The agent cannot reach account-reset or other tools outside the allow-list.
+- If the recorder cannot log, it does not send.
+- Each agent's data is isolated from the others.
+- The log is append-only and hash-chained.
+
+---
+
+## 19. Performance
+
+Pages read only the events added since their last request and bound the work they do to what is shown. On a
+synthetic fleet of 3 agents with 60,000 events each (about 5 hours of busy agents), a page request costs 0.03 to
+0.19 seconds. The telemetry API and a page's first load still read a whole log.
+
+---
+
+## 20. Scripts and checks
+
+| Script | What it does |
+|---|---|
+| `scripts/acceptance.py` | Run F1 to F5 on real Kraken paper, each with a fresh account and log; checks the root cause, detectors, behaviour and hash chain |
+| `scripts/fleet_acceptance.py` | Run six agents (F1 to F5 and a clean reference) in two rounds of three at once on one recorder |
+| `scripts/clean_run.py` | Run the reference agent with no faults for a set time; passes only with zero alerts and no unexplained silence |
+| `scripts/measure_latency.py` | Time orders sent straight to Kraken against the same orders through the recorder |
+| `scripts/bench_pages.py` | Time page requests on large synthetic logs |
+
+**Test suite:** 177 automated tests (log store, venue, proxy, detectors, incidents, scenarios, behaviour checks,
+fleets, SDK and server, CLI, page content, caching). Detectors are also covered by simulated long runs.
+
+**Last real-Kraken results** (see `docs/acceptance.md`): F1 to F5 passed on real paper accounts, with all
+behaviour checks ok and hash chains intact; a six-agent run on one recorder passed 6 of 6, with the clean agent
+raising no alerts; a 42-minute clean run (about 36 minutes watched, the laptop lid was closed for 6) raised zero alerts across 14 orders.
+
+---
+
+## 21. Limits of the current version
+
+- Kraken spot paper only, BTC/USD. Spot paper has no partial fills and no client order id, so the F1 partial fill
+  is staged by the fault injector.
+- Exit rules support only `momentum_5m` with the action `flat`.
+- Each agent needs its own paper account and mandate; there is no shared-account mode.
+- The LLM mode has only been tested against a mocked model.
+- If the recorder crashes between writing an event and its alert, that alert is not re-raised on restart.
+- An order whose call to the exchange times out is later reported as "never seen by the recorder".
+- Deliberately splitting one decision into two equal orders reads as a duplicate.
+- The Raw log page does not update live.
+- The 2-hour clean run was shortened to 42 minutes.
