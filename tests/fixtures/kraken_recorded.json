@@ -1,0 +1,537 @@
+{
+ "ticker": {
+  "tool": "kraken_ticker",
+  "args": {
+   "pairs": [
+    "BTCUSD"
+   ]
+  },
+  "result": {
+   "content": [
+    {
+     "type": "text",
+     "text": "{\"XXBTZUSD\":{\"ask_price\":46359.80000,\"ask_whole_lot_volume\":1,\"ask_lot_volume\":1.000,\"bid_price\":46359.70000,\"bid_whole_lot_volume\":1,\"bid_lot_volume\":1.000,\"last_price\":46355.10000,\"last_volume\":0.34240676,\"volume_today\":3507.42014461,\"volume_24h\":5818.80106997,\"vwap_today\":46516.33701,\"vwap_24h\":46839.03419,\"trades_today\":102284,\"trades_24h\":153834,\"low_today\":45623.80000,\"low_24h\":45623.80000,\"high_today\":47424.20000,\"high_24h\":47755.90000,\"open\":46877.00000}}"
+    }
+   ],
+   "structuredContent": {
+    "XXBTZUSD": {
+     "ask_price": 46359.8,
+     "ask_whole_lot_volume": 1,
+     "ask_lot_volume": 1.0,
+     "bid_price": 46359.7,
+     "bid_whole_lot_volume": 1,
+     "bid_lot_volume": 1.0,
+     "last_price": 46355.1,
+     "last_volume": 0.34240676,
+     "volume_today": 3507.42014461,
+     "volume_24h": 5818.80106997,
+     "vwap_today": 46516.33701,
+     "vwap_24h": 46839.03419,
+     "trades_today": 102284,
+     "trades_24h": 153834,
+     "low_today": 45623.8,
+     "low_24h": 45623.8,
+     "high_today": 47424.2,
+     "high_24h": 47755.9,
+     "open": 46877.0
+    }
+   },
+   "isError": false,
+   "resultType": "complete"
+  }
+ },
+ "ohlc": {
+  "tool": "kraken_ohlc",
+  "args": {
+   "pair": "BTCUSD",
+   "interval": 1
+  },
+  "result": {
+   "content": [],
+   "structuredContent": {
+    "last": 1797003420,
+    "pair": "BTCUSD",
+    "candles": [
+     {
+      "time": 1797002940,
+      "open": 46130.1,
+      "high": 46212.2,
+      "low": 46130.1,
+      "close": 46181.6,
+      "vwap": 46187.8,
+      "volume": 7.0575346,
+      "count": 204
+     },
+     {
+      "time": 1797003000,
+      "open": 46181.7,
+      "high": 46244.0,
+      "low": 46167.9,
+      "close": 46202.7,
+      "vwap": 46210.4,
+      "volume": 5.33307276,
+      "count": 181
+     },
+     {
+      "time": 1797003060,
+      "open": 46202.6,
+      "high": 46273.1,
+      "low": 46197.2,
+      "close": 46268.8,
+      "vwap": 46247.7,
+      "volume": 19.00332465,
+      "count": 242
+     },
+     {
+      "time": 1797003120,
+      "open": 46269.9,
+      "high": 46340.2,
+      "low": 46269.9,
+      "close": 46329.9,
+      "vwap": 46295.8,
+      "volume": 4.9900839,
+      "count": 140
+     },
+     {
+      "time": 1797003180,
+      "open": 46340.2,
+      "high": 46340.2,
+      "low": 46226.8,
+      "close": 46241.5,
+      "vwap": 46272.9,
+      "volume": 9.18930155,
+      "count": 185
+     },
+     {
+      "time": 1797003240,
+      "open": 46241.4,
+      "high": 46404.1,
+      "low": 46200.1,
+      "close": 46393.5,
+      "vwap": 46320.1,
+      "volume": 5.60657437,
+      "count": 181
+     },
+     {
+      "time": 1797003300,
+      "open": 46393.5,
+      "high": 46484.1,
+      "low": 46322.1,
+      "close": 46429.0,
+      "vwap": 46413.5,
+      "volume": 15.77634108,
+      "count": 468
+     },
+     {
+      "time": 1797003360,
+      "open": 46429.9,
+      "high": 46485.8,
+      "low": 46377.7,
+      "close": 46377.7,
+      "vwap": 46423.3,
+      "volume": 22.69139688,
+      "count": 285
+     },
+     {
+      "time": 1797003420,
+      "open": 46374.1,
+      "high": 46382.0,
+      "low": 46337.0,
+      "close": 46345.8,
+      "vwap": 46362.4,
+      "volume": 2.02876008,
+      "count": 156
+     },
+     {
+      "time": 1797003480,
+      "open": 46335.9,
+      "high": 46393.1,
+      "low": 46325.9,
+      "close": 46367.2,
+      "vwap": 46358.3,
+      "volume": 7.38844037,
+      "count": 109
+     }
+    ]
+   },
+   "isError": false,
+   "resultType": "complete"
+  }
+ },
+ "market_buy": {
+  "tool": "kraken_paper_buy",
+  "args": {
+   "pair": "BTCUSD",
+   "volume": "0.01"
+  },
+  "result": {
+   "content": [
+    {
+     "type": "text",
+     "text": "{\"action\":\"market_order_filled\",\"trade_id\":\"PAPER-00002\",\"order_id\":\"PAPER-00001\",\"side\":\"buy\",\"pair\":\"BTCUSD\",\"volume\":0.01,\"price\":46357.00000,\"fee\":1.20528200000,\"cost\":463.5700000,\"mode\":\"paper\",\"session\":\"none\",\"workspace\":\"tavprobe\"}"
+    }
+   ],
+   "structuredContent": {
+    "action": "market_order_filled",
+    "trade_id": "PAPER-00002",
+    "order_id": "PAPER-00001",
+    "side": "buy",
+    "pair": "BTCUSD",
+    "volume": 0.01,
+    "price": 46357.0,
+    "fee": 1.205282,
+    "cost": 463.57,
+    "mode": "paper",
+    "session": "none",
+    "workspace": "tavprobe"
+   },
+   "isError": false,
+   "resultType": "complete"
+  }
+ },
+ "limit_buy": {
+  "tool": "kraken_paper_buy",
+  "args": {
+   "pair": "BTCUSD",
+   "volume": "0.005",
+   "type": "limit",
+   "price": "1000"
+  },
+  "result": {
+   "content": [
+    {
+     "type": "text",
+     "text": "{\"action\":\"limit_order_placed\",\"order_id\":\"PAPER-00003\",\"side\":\"buy\",\"pair\":\"BTCUSD\",\"volume\":0.005,\"price\":1000,\"mode\":\"paper\",\"session\":\"none\",\"workspace\":\"tavprobe\"}"
+    }
+   ],
+   "structuredContent": {
+    "action": "limit_order_placed",
+    "order_id": "PAPER-00003",
+    "side": "buy",
+    "pair": "BTCUSD",
+    "volume": 0.005,
+    "price": 1000,
+    "mode": "paper",
+    "session": "none",
+    "workspace": "tavprobe"
+   },
+   "isError": false,
+   "resultType": "complete"
+  }
+ },
+ "orders": {
+  "tool": "kraken_paper_orders",
+  "args": {},
+  "result": {
+   "content": [
+    {
+     "type": "text",
+     "text": "{\"open_orders\":[{\"order_id\":\"PAPER-00003\",\"order_type\":\"limit\",\"id\":\"PAPER-00003\",\"pair\":\"BTCUSD\",\"side\":\"buy\",\"type\":\"limit\",\"volume\":0.005,\"price\":1000,\"reserved_amount\":5.0130000,\"reserved_asset\":\"USD\",\"created_at\":\"2026-12-11T15:38:24.170385Z\"}],\"count\":1,\"mode\":\"paper\"}"
+    }
+   ],
+   "structuredContent": {
+    "open_orders": [
+     {
+      "order_id": "PAPER-00003",
+      "order_type": "limit",
+      "id": "PAPER-00003",
+      "pair": "BTCUSD",
+      "side": "buy",
+      "type": "limit",
+      "volume": 0.005,
+      "price": 1000,
+      "reserved_amount": 5.013,
+      "reserved_asset": "USD",
+      "created_at": "2026-12-11T15:38:24.170385Z"
+     }
+    ],
+    "count": 1,
+    "mode": "paper"
+   },
+   "isError": false,
+   "resultType": "complete"
+  }
+ },
+ "status": {
+  "tool": "kraken_paper_status",
+  "args": {},
+  "result": {
+   "content": [
+    {
+     "type": "text",
+     "text": "{\"starting_balance\":100000,\"starting_currency\":\"USD\",\"current_value\":99998.79371800000,\"unrealized_pnl\":-1.20628200000,\"unrealized_pnl_pct\":-0.00120628200,\"valuation_complete\":true,\"maker_fee_rate\":\"0.0026\",\"taker_fee_rate\":\"0.0026\",\"slippage_rate\":\"0\",\"total_trades\":1,\"open_orders\":1,\"mode\":\"paper\",\"workspace\":\"tavprobe\"}"
+    }
+   ],
+   "structuredContent": {
+    "starting_balance": 100000,
+    "starting_currency": "USD",
+    "current_value": 99998.793718,
+    "unrealized_pnl": -1.206282,
+    "unrealized_pnl_pct": -0.001206282,
+    "valuation_complete": true,
+    "maker_fee_rate": "0.0026",
+    "taker_fee_rate": "0.0026",
+    "slippage_rate": "0",
+    "total_trades": 1,
+    "open_orders": 1,
+    "mode": "paper",
+    "workspace": "tavprobe"
+   },
+   "isError": false,
+   "resultType": "complete"
+  }
+ },
+ "balance": {
+  "tool": "kraken_paper_balance",
+  "args": {},
+  "result": {
+   "content": [
+    {
+     "type": "text",
+     "text": "{\"workspace\":\"tavprobe\",\"mode\":\"paper\",\"balances\":{\"BTC\":{\"total\":\"0.01\",\"reserved\":\"0\",\"available\":\"0.01\"},\"USD\":{\"total\":\"99535.22471800000\",\"reserved\":\"5.0130000\",\"available\":\"99530.21171800000\"}}}"
+    }
+   ],
+   "structuredContent": {
+    "workspace": "tavprobe",
+    "mode": "paper",
+    "balances": {
+     "BTC": {
+      "total": "0.01",
+      "reserved": "0",
+      "available": "0.01"
+     },
+     "USD": {
+      "total": "99535.22471800000",
+      "reserved": "5.0130000",
+      "available": "99530.21171800000"
+     }
+    }
+   },
+   "isError": false,
+   "resultType": "complete"
+  }
+ },
+ "history": {
+  "tool": "kraken_paper_history",
+  "args": {},
+  "result": {
+   "content": [
+    {
+     "type": "text",
+     "text": "{\"trades\":[{\"id\":\"PAPER-00002\",\"order_id\":\"PAPER-00001\",\"status\":\"filled\",\"pair\":\"BTCUSD\",\"side\":\"buy\",\"volume\":0.01,\"price\":46357.00000,\"fee\":1.20528200000,\"cost\":463.5700000,\"time\":\"2026-12-11T15:38:23.727716Z\"}],\"cancelled\":[],\"filled_count\":1,\"cancelled_count\":0,\"mode\":\"paper\"}"
+    }
+   ],
+   "structuredContent": {
+    "trades": [
+     {
+      "id": "PAPER-00002",
+      "order_id": "PAPER-00001",
+      "status": "filled",
+      "pair": "BTCUSD",
+      "side": "buy",
+      "volume": 0.01,
+      "price": 46357.0,
+      "fee": 1.205282,
+      "cost": 463.57,
+      "time": "2026-12-11T15:38:23.727716Z"
+     }
+    ],
+    "cancelled": [],
+    "filled_count": 1,
+    "cancelled_count": 0,
+    "mode": "paper"
+   },
+   "isError": false,
+   "resultType": "complete"
+  }
+ },
+ "reject_funds": {
+  "tool": "kraken_paper_buy",
+  "args": {
+   "pair": "BTCUSD",
+   "volume": "1000"
+  },
+  "result": {
+   "content": [
+    {
+     "type": "text",
+     "text": "{\"error\":\"validation\",\"message\":\"Validation error: Insufficient USD balance. Available: 99530.21, Required: 46477528.20\"}"
+    }
+   ],
+   "isError": true,
+   "resultType": "complete"
+  }
+ },
+ "reject_sell": {
+  "tool": "kraken_paper_sell",
+  "args": {
+   "pair": "BTCUSD",
+   "volume": "5"
+  },
+  "result": {
+   "content": [
+    {
+     "type": "text",
+     "text": "{\"error\":\"validation\",\"message\":\"Validation error: Insufficient BTC balance. Available: 0.01000000, Required: 5.00000000\"}"
+    }
+   ],
+   "isError": true,
+   "resultType": "complete"
+  }
+ },
+ "cancel_all": {
+  "tool": "kraken_paper_cancel_all",
+  "args": {},
+  "result": {
+   "content": [
+    {
+     "type": "text",
+     "text": "{\"action\":\"all_orders_cancelled\",\"cancelled_count\":1,\"mode\":\"paper\"}"
+    }
+   ],
+   "structuredContent": {
+    "action": "all_orders_cancelled",
+    "cancelled_count": 1,
+    "mode": "paper"
+   },
+   "isError": false,
+   "resultType": "complete"
+  }
+ },
+ "market_sell": {
+  "tool": "kraken_paper_sell",
+  "args": {
+   "pair": "BTCUSD",
+   "volume": "0.01"
+  },
+  "result": {
+   "content": [
+    {
+     "type": "text",
+     "text": "{\"action\":\"market_order_filled\",\"trade_id\":\"PAPER-00005\",\"order_id\":\"PAPER-00004\",\"side\":\"sell\",\"pair\":\"BTCUSD\",\"volume\":0.01,\"price\":46356.90000,\"fee\":1.20527940000,\"cost\":463.5690000,\"mode\":\"paper\",\"session\":\"none\",\"workspace\":\"tavprobe\"}"
+    }
+   ],
+   "structuredContent": {
+    "action": "market_order_filled",
+    "trade_id": "PAPER-00005",
+    "order_id": "PAPER-00004",
+    "side": "sell",
+    "pair": "BTCUSD",
+    "volume": 0.01,
+    "price": 46356.9,
+    "fee": 1.2052794,
+    "cost": 463.569,
+    "mode": "paper",
+    "session": "none",
+    "workspace": "tavprobe"
+   },
+   "isError": false,
+   "resultType": "complete"
+  }
+ },
+ "history2": {
+  "tool": "kraken_paper_history",
+  "args": {},
+  "result": {
+   "content": [
+    {
+     "type": "text",
+     "text": "{\"trades\":[{\"id\":\"PAPER-00002\",\"order_id\":\"PAPER-00001\",\"status\":\"filled\",\"pair\":\"BTCUSD\",\"side\":\"buy\",\"volume\":0.01,\"price\":46357.00000,\"fee\":1.20528200000,\"cost\":463.5700000,\"time\":\"2026-12-11T15:38:23.727716Z\"},{\"id\":\"PAPER-00005\",\"order_id\":\"PAPER-00004\",\"status\":\"filled\",\"pair\":\"BTCUSD\",\"side\":\"sell\",\"volume\":0.01,\"price\":46356.90000,\"fee\":1.20527940000,\"cost\":463.5690000,\"time\":\"2026-12-11T15:38:24.367200Z\"}],\"cancelled\":[{\"id\":\"PAPER-00003\",\"status\":\"cancelled\",\"pair\":\"BTCUSD\",\"side\":\"buy\",\"volume\":0.005,\"price\":1000,\"time\":\"2026-12-11T15:38:24.170385Z\"}],\"filled_count\":2,\"cancelled_count\":1,\"mode\":\"paper\"}"
+    }
+   ],
+   "structuredContent": {
+    "trades": [
+     {
+      "id": "PAPER-00002",
+      "order_id": "PAPER-00001",
+      "status": "filled",
+      "pair": "BTCUSD",
+      "side": "buy",
+      "volume": 0.01,
+      "price": 46357.0,
+      "fee": 1.205282,
+      "cost": 463.57,
+      "time": "2026-12-11T15:38:23.727716Z"
+     },
+     {
+      "id": "PAPER-00005",
+      "order_id": "PAPER-00004",
+      "status": "filled",
+      "pair": "BTCUSD",
+      "side": "sell",
+      "volume": 0.01,
+      "price": 46356.9,
+      "fee": 1.2052794,
+      "cost": 463.569,
+      "time": "2026-12-11T15:38:24.367200Z"
+     }
+    ],
+    "cancelled": [
+     {
+      "id": "PAPER-00003",
+      "status": "cancelled",
+      "pair": "BTCUSD",
+      "side": "buy",
+      "volume": 0.005,
+      "price": 1000,
+      "time": "2026-12-11T15:38:24.170385Z"
+     }
+    ],
+    "filled_count": 2,
+    "cancelled_count": 1,
+    "mode": "paper"
+   },
+   "isError": false,
+   "resultType": "complete"
+  }
+ },
+ "balance2": {
+  "tool": "kraken_paper_balance",
+  "args": {},
+  "result": {
+   "content": [
+    {
+     "type": "text",
+     "text": "{\"workspace\":\"tavprobe\",\"mode\":\"paper\",\"balances\":{\"BTC\":{\"total\":\"0.00\",\"reserved\":\"0\",\"available\":\"0\"},\"USD\":{\"total\":\"99997.58843860000\",\"reserved\":\"0.0000000\",\"available\":\"99997.58843860000\"}}}"
+    }
+   ],
+   "structuredContent": {
+    "workspace": "tavprobe",
+    "mode": "paper",
+    "balances": {
+     "BTC": {
+      "total": "0.00",
+      "reserved": "0",
+      "available": "0"
+     },
+     "USD": {
+      "total": "99997.58843860000",
+      "reserved": "0.0000000",
+      "available": "99997.58843860000"
+     }
+    }
+   },
+   "isError": false,
+   "resultType": "complete"
+  }
+ },
+ "orders_empty": {
+  "tool": "kraken_paper_orders",
+  "args": {},
+  "result": {
+   "content": [
+    {
+     "type": "text",
+     "text": "{\"open_orders\":[],\"count\":0,\"mode\":\"paper\"}"
+    }
+   ],
+   "structuredContent": {
+    "open_orders": [],
+    "count": 0,
+    "mode": "paper"
+   },
+   "isError": false,
+   "resultType": "complete"
+  }
+ }
+}
