@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import os
 import shutil
@@ -15,6 +16,7 @@ import httpx
 from .config import Settings, load_mandate
 from .events import utcnow
 from .store import SQLiteStore
+from .telemetry import summarize
 
 DEFAULT_URL = "http://127.0.0.1:8787"
 PAPER_CAPITAL = "100000"
@@ -130,6 +132,14 @@ def verify(args) -> int:
     return 0 if ok else 1
 
 
+def telemetry(args) -> int:
+    if not Path(args.db).exists():
+        print(f"no log at {args.db}", file=sys.stderr)
+        return 2
+    print(json.dumps(summarize(SQLiteStore(args.db).read()), indent=2))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="tav", description="Flight recorder for AI trading agents (paper only)")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -164,6 +174,10 @@ def main(argv: list[str] | None = None) -> int:
     v = sub.add_parser("verify", help="check the event log has not been altered")
     v.add_argument("--db", default="data/events.db")
     v.set_defaults(run=verify)
+
+    t = sub.add_parser("telemetry", help="print the numbers for a saved log")
+    t.add_argument("--db", default="data/events.db")
+    t.set_defaults(run=telemetry)
 
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(message)s")

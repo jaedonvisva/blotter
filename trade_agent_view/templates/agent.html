@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% set page = "agent" %}
+{% block head %}<meta http-equiv="refresh" content="5">{% endblock %}
+{% block title %}Agent activity{% endblock %}
+{% block body %}
+<h1>Agent activity</h1>
+<div class="muted">{{ status.agent_id }} · everything the agent decided, believed, read and sent, newest first</div>
+<div class="status">
+  {% if status.recording %}<span class="badge good">Recording</span>{% else %}<span class="badge bad">NOT RECORDING</span>{% endif %}
+  {% if status.fault %}<span class="badge high">Fault injection active: {{ status.fault }}</span>{% endif %}
+</div>
+<div class="card muted">
+  {{ telemetry.decisions.total }} decisions ·
+  {{ telemetry.orders.sent }} order{{ "s" if telemetry.orders.sent != 1 }} sent ·
+  {{ telemetry.orders.blocked }} blocked · {{ telemetry.orders.rejected }} rejected ·
+  {{ telemetry.orders.filled }} filled ·
+  {{ telemetry.alerts|length }} alert{{ "s" if telemetry.alerts|length != 1 }}
+  {% if telemetry.order_latency_ms.count %} · order reply {{ (telemetry.order_latency_ms.median)|round|int }} ms median{% endif %}
+  {% if telemetry.polls.median_gap_s %} · exchange polled every {{ telemetry.polls.median_gap_s }}s{% endif %}
+  · {{ telemetry.chain_events }} events{% if telemetry.gaps %} · <span class="bad">{{ telemetry.gaps }} gap{{ "s" if telemetry.gaps != 1 }} in watching</span>{% endif %}
+  · <a href="/api/telemetry">all numbers</a>
+</div>
+<div class="pills">
+  {% for key, label in [("all", "Everything"), ("decisions", "Decisions and beliefs"), ("orders", "Orders and replies"),
+                        ("reads", "Reads"), ("alerts", "Alerts")] %}
+  <a href="/agent?show={{ key }}" {% if show == key %}class="here"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</div>
+<h2>{{ total }} row{{ "s" if total != 1 }}{% if total > rows|length %}, showing the latest {{ rows|length }}{% endif %}</h2>
+{% if not rows %}
+<div class="card muted">Nothing from the agent yet.</div>
+{% else %}
+<div class="card scroll"><table>
+{% for r in rows %}
+  <tr class="{{ r.source }}">
+    <td class="time times">{{ r.time }}{% if r.count > 1 %}<br><span class="muted">to {{ r.last_time }}</span>{% endif %}</td>
+    <td class="kind">{{ r.kind }}</td>
+    <td>{{ r.text }}{% if r.count > 1 %} <span class="muted">×{{ r.count }}</span>{% endif %}</td>
+    <td class="note">{% if "stale" in r.note %}<span class="stale">{{ r.note }}</span>{% else %}{{ r.note }}{% endif %}</td>
+  </tr>
+{% endfor %}
+</table></div>
+{% endif %}
+{% endblock %}

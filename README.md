@@ -43,6 +43,13 @@ tav scenario F1            # an agent that treats a partial fill as a full one
 Open <http://127.0.0.1:8787>. The incident shows the timeline, the three ledgers side by
 side at the first divergence, the root cause, and the raw events.
 
+**Agent activity** (<http://127.0.0.1:8787/agent>) lists everything the agent did, newest first: each
+decision with how old its data was (stale data is marked), what it believed, what it read, every order
+it sent (including ones the recorder blocked) and what the exchange replied, with the alerts in between.
+Filter by decisions, orders, reads or alerts. The numbers at its top (orders sent, blocked, rejected,
+reply time, poll spacing, alerts and how long each took) are also at `/api/telemetry`, and
+`tav telemetry --db data/events.db` prints them for any saved log.
+
 ## Watch your own agent
 
 See [examples/my_agent.py](examples/my_agent.py). The SDK has no LLM dependency.
@@ -89,6 +96,11 @@ Pass yours with `tav serve --mandate path.yaml`; `agent_id` must match the SDK's
 | F4 | A rejected order is reported as success | Unhandled order rejection |
 | F5 | The connection drops while the agent should exit | Strategy non-adherence |
 
+The scripted agents buy whatever the real market is doing, so on a day when Bitcoin's momentum is negative
+they can also trip D4 ("added while exit rule true"). Those alerts are real, and the scenario report
+labels them incidental. `scripts/acceptance.py` also checks, from the log, that each agent really did what its
+scenario claims (for F1: a partly filled order, reported as filled, then a second order sized off that belief).
+
 ## Reference agent
 
 ```sh
@@ -114,6 +126,7 @@ TAV_LLM_BASE_URL=... TAV_LLM_MODEL=... TAV_LLM_API_KEY=... tav agent --llm
 pytest                                   # includes a simulated two-hour clean run
 python scripts/acceptance.py             # F1-F5 against real Kraken paper, ~5 minutes
 tav verify --db data/events.db           # check a log hasn't been altered
+tav telemetry --db data/events.db        # orders, latency, alerts and polling for a saved log
 ```
 
 Design: [docs/superpowers/specs](docs/superpowers/specs). Results: [docs/acceptance.md](docs/acceptance.md).

@@ -44,7 +44,18 @@
   summary { cursor:pointer; font-family:ui-monospace, Menlo, monospace; font-size:13px; }
   pre { overflow-x:auto; font-size:12px; }
   .scroll { overflow-x:auto; }
+  nav { display:flex; gap:18px; margin-bottom:6px; font-size:14px; }
+  nav a { text-decoration:none; color:var(--muted); } nav a.here { color:var(--text); font-weight:600; }
+  .pills { display:flex; flex-wrap:wrap; gap:8px; margin:10px 0 0; }
+  .pills a { text-decoration:none; border:1px solid var(--line); border-radius:99px; padding:1px 11px; font-size:13px; }
+  .pills a.here { background:var(--text); color:var(--bg); border-color:var(--text); }
+  td.note { color:var(--muted); font-size:13px; white-space:nowrap; text-align:right; }
+  td.note .stale { color:var(--alert); font-weight:600; }
+  .times { white-space:nowrap; }
 </style>
 </head>
-<body><main>{% block body %}{% endblock %}</main></body>
+<body><main>
+<nav><a href="/" {% if page == "incidents" %}class="here"{% endif %}>Incidents</a>
+<a href="/agent" {% if page == "agent" %}class="here"{% endif %}>Agent activity</a></nav>
+{% block body %}{% endblock %}</main></body>
 </html>

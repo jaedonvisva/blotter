@@ -35,3 +35,17 @@ def test_llm_agent_needs_a_model_configured(monkeypatch, capsys):
         monkeypatch.delenv(name, raising=False)
     assert main(["agent", "--llm"]) == 2
     assert "TAV_LLM_MODEL" in capsys.readouterr().err
+
+
+def test_telemetry_prints_numbers_for_a_saved_log(tmp_path, capsys):
+    import json
+    db = tmp_path / "e.db"
+    SQLiteStore(db).append("a", "agent", "heartbeat", {}, ts=T0)
+    assert main(["telemetry", "--db", str(db)]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["chain_events"] == 1 and out["orders"]["sent"] == 0
+
+
+def test_telemetry_does_not_create_a_missing_log(tmp_path):
+    assert main(["telemetry", "--db", str(tmp_path / "nope.db")]) == 2
+    assert not (tmp_path / "nope.db").exists()
