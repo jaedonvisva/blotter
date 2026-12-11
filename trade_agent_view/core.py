@@ -77,6 +77,7 @@ class RecorderCore:
         self.in_gap = False
         self.recording = True
         self.last_poll: datetime | None = None
+        self._market: tuple[datetime, float, list[dict]] | None = None  # when, price, candles
         self._chain: tuple[datetime, tuple[bool, int | None]] | None = None
 
     @property
@@ -159,19 +160,34 @@ class RecorderCore:
     # -- polling ---------------------------------------------------------------
 
     async def poll_once(self) -> bool:
-        async with self.lock:
-            return await self._poll()
-
-    async def _poll(self) -> bool:
+        """Slow market-data fetches happen before taking the lock, so an order never waits behind them."""
+        market, error = None, None
         try:
+            market = await self._fetch_market()
+        except Exception as exc:
+            error = exc
+        async with self.lock:
+            return await self._poll(market, error)
+
+    async def _fetch_market(self) -> tuple[datetime, float, list[dict]]:
+        ticker = await self._read("kraken_ticker", {"pairs": ["BTCUSD"]})
+        candles = (await self._read("kraken_ohlc", {"pair": "BTCUSD", "interval": 1}))["candles"]
+        price = float(next(v for v in ticker.values() if isinstance(v, dict))["last_price"])
+        self._market = (self.clock(), price, candles)
+        return self._market
+
+    async def _poll(self, market, error: Exception | None = None, fresh: bool = True) -> bool:
+        """Read the account and record a snapshot. With fresh=False (right after an order) the last market
+        data is reused and no momentum is recorded, so an order pays only for the quick account reads."""
+        try:
+            if error:
+                raise error
             if self.needs_baseline:
                 self._write("system", "recorder_started", {**await self._baseline(), "previous_event_ts": None})
             orders = (await self._read("kraken_paper_orders"))["open_orders"]
             history = await self._read("kraken_paper_history")
             balances = (await self._read("kraken_paper_balance"))["balances"]
-            ticker = await self._read("kraken_ticker", {"pairs": ["BTCUSD"]})
-            candles = (await self._read("kraken_ohlc", {"pair": "BTCUSD", "interval": 1}))["candles"]
-            price = float(next(v for v in ticker.values() if isinstance(v, dict))["last_price"])
+            _, price, candles = market or self._market or await self._fetch_market()
             position = float(balances.get("BTC", {}).get("total", 0))
             cash = float(balances.get("USD", {}).get("total", 0))
         except Exception as exc:  # anything that stops us seeing the venue is a gap, and gaps get recorded
@@ -215,7 +231,8 @@ class RecorderCore:
             "position_btc": position, "price": price,
             "cash_usd": cash,
             "exposure_usd": (position + buying) * price, "open_orders": open_orders,
-            "momentum_5m": override if override is not None else momentum_from(candles, price, self.clock()),
+            "momentum_5m": override if override is not None
+            else momentum_from(candles, price, self.clock()) if fresh else None,
             "momentum_overridden": override is not None})
         self.last_poll = self.clock()
         return True
@@ -231,26 +248,30 @@ class RecorderCore:
         if tool not in ALLOWED_TOOLS:
             return _error("not_allowed", f"{tool} is not available through the recorder")
         args = {k: v for k, v in args.items() if k != "name"}
-        is_order = tool in ORDER_TOOLS
-        async with self.lock:
-            blocked = self.faults.blocks()
-            inferred = is_order and decision_id is None and self.latest_decision is not None
-            if inferred:
-                decision_id = self.latest_decision
-            coid = f"tav-{uuid.uuid4().hex[:12]}" if is_order else None
-            payload = {"tool": tool, "args": args, "forwarded": not blocked}
-            if is_order:
-                payload["decision_inferred"] = inferred
-            try:
-                self._write("proxy", "order_intent" if is_order else "tool_call", payload, decision_id, coid)
-            except Exception as exc:
-                log.error("could not record %s: %s", tool, exc)
-                return _error("recorder_failure", f"The recorder could not log this call, so it was not sent: {exc}")
-            if blocked:
-                return _error("connection_lost", "Connection to the exchange was lost")
-            if is_order:
-                return await self._send_order(tool, args, decision_id, coid)
-            return await self._send_read(tool, args)
+        if tool in ORDER_TOOLS:
+            async with self.lock:  # orders and polls must not interleave, or the poll sees half an order
+                return await self._handle(tool, args, decision_id, True)
+        return await self._handle(tool, args, decision_id, False)  # market data needs no lock
+
+    async def _handle(self, tool: str, args: dict, decision_id: str | None, is_order: bool) -> ToolResult:
+        blocked = self.faults.blocks()
+        inferred = is_order and decision_id is None and self.latest_decision is not None
+        if inferred:
+            decision_id = self.latest_decision
+        coid = f"tav-{uuid.uuid4().hex[:12]}" if is_order else None
+        payload = {"tool": tool, "args": args, "forwarded": not blocked}
+        if is_order:
+            payload["decision_inferred"] = inferred
+        try:
+            self._write("proxy", "order_intent" if is_order else "tool_call", payload, decision_id, coid)
+        except Exception as exc:
+            log.error("could not record %s: %s", tool, exc)
+            return _error("recorder_failure", f"The recorder could not log this call, so it was not sent: {exc}")
+        if blocked:
+            return _error("connection_lost", "Connection to the exchange was lost")
+        if is_order:
+            return await self._send_order(tool, args, decision_id, coid)
+        return await self._send_read(tool, args)
 
     async def _send_read(self, tool: str, args: dict) -> ToolResult:
         key = f"{tool}:{json.dumps(args, sort_keys=True)}"
@@ -278,11 +299,13 @@ class RecorderCore:
             try:
                 result = await self.venue.call(name, call_args)
             except ConnectionError as exc:
-                await self._poll()
+                await self._poll(self._market, fresh=False)
                 return _error("venue_unreachable", f"Order outcome unknown: {exc}")
             results.append(result)
             self._record_outcome(result, decision_id, coid)
-        await self._poll()  # so the venue ledger is current before the agent hears back
+        # The venue ledger must be current before the next order is checked, but this only needs the
+        # account reads: market data and momentum come from the regular poll.
+        await self._poll(self._market, fresh=False)
         return plan.reply(results) if plan and plan.reply else results[0]
 
     def _record_outcome(self, result: ToolResult, decision_id, coid):
