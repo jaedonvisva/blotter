@@ -1,0 +1,8 @@
+# One entry per agent. Each gets its own paper account, mandate and log, so one agent's
+# positions and alerts never mix with another's.
+agents:
+  - id: btc-momentum-01
+    mandate: mandate.yaml        # path is relative to this file; omit for the defaults
+  - id: btc-momentum-02          # its paper account is named tav-btc-momentum-02
+  - id: btc-careful-03
+    workspace: careful-paper     # or name the paper account yourself

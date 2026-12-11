@@ -11,12 +11,12 @@ from .helpers import T0
 
 
 class World:
-    def __init__(self, path, venue=None):
+    def __init__(self, path, venue=None, agent_id="btc-momentum-01"):
         self.now = T0
         self.venue = venue or FakeVenue(clock=self.clock)
         self.venue.clock = self.clock
         self.path = path
-        self.core = RecorderCore(SQLiteStore(path), self.venue, Mandate(), Settings(), self.clock)
+        self.core = RecorderCore(SQLiteStore(path), self.venue, Mandate(agent_id=agent_id), Settings(), self.clock)
         self.run(self.core.start())
         self.run(self.core.poll_once())
 
@@ -34,7 +34,7 @@ class World:
                 self.run(self.core.poll_once())
 
     def call(self, tool, decision_id=None, **args):
-        return self.run(self.core.tool_call("btc-momentum-01", tool, args, decision_id))
+        return self.run(self.core.tool_call(self.core.mandate.agent_id, tool, args, decision_id))
 
     def buy(self, volume=0.05, **kw):
         return self.call("kraken_paper_buy", pair="BTCUSD", volume=str(volume), **kw)

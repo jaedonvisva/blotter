@@ -38,6 +38,7 @@ class ToolIn(BaseModel):
 
 class FaultIn(BaseModel):
     scenario: str | None
+    agent_id: str | None = None
 
 
 def _mcp_server(core: RecorderCore) -> Server:
@@ -61,24 +62,41 @@ async def _poll_forever(core: RecorderCore):
         await asyncio.sleep(core.settings.poll_s)
 
 
-def create_app(core: RecorderCore, poll: bool = True) -> FastAPI:
-    mcp_app = _mcp_server(core).streamable_http_app(stateless_http=True, json_response=True)
+def create_app(cores: RecorderCore | list[RecorderCore], poll: bool = True) -> FastAPI:
+    """One service for one or more agents. Each agent has its own core: account, mandate, log and detectors."""
+    cores = [cores] if isinstance(cores, RecorderCore) else list(cores)
+    fleet: dict[str, RecorderCore] = {}
+    for c in cores:
+        if c.mandate.agent_id in fleet:
+            raise ValueError(f"two agents share the id {c.mandate.agent_id!r}")
+        fleet[c.mandate.agent_id] = c
+    single = len(fleet) == 1
+    # One agent keeps the old /mcp address; several get /mcp/<agent id>.
+    mcp_apps = [_mcp_server(c).streamable_http_app(
+        stateless_http=True, json_response=True,
+        streamable_http_path="/mcp" if single else f"/mcp/{c.mandate.agent_id}") for c in cores]
 
     @contextlib.asynccontextmanager
     async def lifespan(app):
-        async with mcp_app.router.lifespan_context(mcp_app):
-            task = None
+        async with contextlib.AsyncExitStack() as stack:
+            for m in mcp_apps:
+                await stack.enter_async_context(m.router.lifespan_context(m))
+            tasks = []
             if poll:
-                await core.start()
-                task = asyncio.create_task(_poll_forever(core))
+                for c in cores:
+                    await c.start()
+                    tasks.append(asyncio.create_task(_poll_forever(c)))
             try:
                 yield
             finally:
-                if task:
-                    task.cancel()
+                for t in tasks:
+                    t.cancel()
+                for t in tasks:
                     with contextlib.suppress(asyncio.CancelledError):
-                        await task
-                    await core.venue.close()
+                        await t
+                if poll:
+                    for c in cores:
+                        await c.venue.close()
 
     app = FastAPI(title="trade-agent-view", lifespan=lifespan)
 
@@ -92,27 +110,41 @@ def create_app(core: RecorderCore, poll: bool = True) -> FastAPI:
 
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_HOSTS)
 
+    def pick(agent_id: str | None) -> RecorderCore:
+        if agent_id is None and single:
+            return cores[0]
+        if agent_id is None:
+            raise HTTPException(422, f"several agents are watched; say which one: {sorted(fleet)}")
+        if agent_id not in fleet:
+            raise HTTPException(404, f"no agent {agent_id!r}; watching {sorted(fleet)}")
+        return fleet[agent_id]
+
     @app.post("/api/events")
     async def events(body: EventIn):
-        if body.agent_id != core.mandate.agent_id:
-            raise HTTPException(422, f"this recorder watches {core.mandate.agent_id!r}")
+        if body.agent_id not in fleet:
+            raise HTTPException(422, f"this recorder watches {sorted(fleet)}, not {body.agent_id!r}")
         try:
-            event = await core.ingest(body.type, body.payload, body.decision_id)
+            event = await fleet[body.agent_id].ingest(body.type, body.payload, body.decision_id)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         return {"event_id": event.event_id}
 
     @app.post("/api/tool")
     async def tool(body: ToolIn):
-        result = await core.tool_call(body.agent_id, body.tool, body.args, body.decision_id)
+        if body.agent_id not in fleet:
+            return {"data": {"error": "unknown_agent",
+                             "message": f"this recorder watches {sorted(fleet)}, not {body.agent_id!r}"},
+                    "is_error": True}
+        result = await fleet[body.agent_id].tool_call(body.agent_id, body.tool, body.args, body.decision_id)
         return {"data": result.data, "is_error": result.is_error}
 
     @app.get("/api/tools")
     async def tools():
-        return {"tools": await core.venue.list_tools()}
+        return {"tools": await cores[0].venue.list_tools()}
 
     @app.post("/api/fault")
     async def fault(body: FaultIn):
+        core = pick(body.agent_id)
         if body.scenario is None:
             core.faults.clear()
         else:
@@ -123,13 +155,18 @@ def create_app(core: RecorderCore, poll: bool = True) -> FastAPI:
         return {"fault": core.faults.scenario}
 
     @app.get("/api/status")
-    def status():
-        return core.status()
+    def status(agent: str | None = None):
+        if agent is None and not single:
+            return {"agents": {i: c.status() for i, c in fleet.items()}}
+        return pick(agent).status()
 
     @app.get("/api/telemetry")
-    def telemetry():
-        return summarize(core.store.read())
+    def telemetry(agent: str | None = None):
+        if agent is None and not single:
+            return {"agents": {i: summarize(c.store.read()) for i, c in fleet.items()}}
+        return summarize(pick(agent).store.read())
 
-    app.include_router(web_router(core))
-    app.router.routes.extend(mcp_app.routes)
+    app.include_router(web_router(cores[0]))
+    for m in mcp_apps:
+        app.router.routes.extend(m.routes)
     return app

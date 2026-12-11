@@ -48,18 +48,29 @@ def ensure_workspace(name: str):
         raise SystemExit(f"workspace {name!r} is a LIVE workspace; this tool is paper only")
 
 
-def build_core(args):
-    from .core import RecorderCore
+def _venue(kind: str, workspace: str):
     from .venue import FakeVenue, KrakenVenue
 
+    if kind == "fake":
+        return FakeVenue(clock=utcnow)
+    ensure_workspace(workspace)
+    return KrakenVenue(find_binary("kraken-mcp"), workspace)
+
+
+def build_cores(args):
+    """One core per agent: its own paper account, mandate and hash-chained log."""
+    from .core import RecorderCore
+    from .fleet import load_fleet
+
+    if getattr(args, "fleet", None):
+        data_dir = Path(args.data_dir)
+        data_dir.mkdir(parents=True, exist_ok=True)
+        return [RecorderCore(SQLiteStore(data_dir / f"{s.id}.db"), _venue(args.venue, s.workspace), s.mandate,
+                             Settings()) for s in load_fleet(args.fleet)]
     if not Path(args.mandate).exists():
         raise SystemExit(f"no mandate file at {args.mandate}; pass --mandate (see examples/mandate.yaml)")
-    if args.venue == "fake":
-        venue = FakeVenue(clock=utcnow)
-    else:
-        ensure_workspace(args.workspace)
-        venue = KrakenVenue(find_binary("kraken-mcp"), args.workspace)
-    return RecorderCore(SQLiteStore(args.db), venue, load_mandate(args.mandate), Settings())
+    return [RecorderCore(SQLiteStore(args.db), _venue(args.venue, args.workspace), load_mandate(args.mandate),
+                         Settings())]
 
 
 def serve(args) -> int:
@@ -67,19 +78,23 @@ def serve(args) -> int:
 
     from .server import create_app
 
-    app = create_app(build_core(args))
-    print(f"Recorder:  http://127.0.0.1:{args.port}\nMCP proxy: http://127.0.0.1:{args.port}/mcp")
+    cores = build_cores(args)
+    app = create_app(cores)
+    print(f"Recorder:  http://127.0.0.1:{args.port}")
+    for c in cores:
+        path = "/mcp" if len(cores) == 1 else f"/mcp/{c.mandate.agent_id}"
+        print(f"MCP proxy for {c.mandate.agent_id}: http://127.0.0.1:{args.port}{path}")
     uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
     return 0
 
 
-def _post_fault(url: str, scenario: str | None):
-    httpx.post(f"{url}/api/fault", json={"scenario": scenario}, timeout=30).raise_for_status()
+def _post_fault(url: str, scenario: str | None, agent_id: str | None = None):
+    httpx.post(f"{url}/api/fault", json={"scenario": scenario, "agent_id": agent_id}, timeout=30).raise_for_status()
 
 
 def fault(args) -> int:
     scenario = None if args.scenario == "clear" else args.scenario
-    _post_fault(args.url, scenario)
+    _post_fault(args.url, scenario, args.agent_id)
     print("faults cleared" if scenario is None else f"{scenario} active")
     return 0
 
@@ -91,9 +106,9 @@ def scenario(args) -> int:
     rec = Recorder(args.agent_id, url=args.url)
     print(f"running {args.scenario} (about a minute)...")
     try:
-        run_scenario(rec, args.scenario, time.sleep, lambda s: _post_fault(args.url, s))
+        run_scenario(rec, args.scenario, time.sleep, lambda s: _post_fault(args.url, s, args.agent_id))
     finally:
-        _post_fault(args.url, None)
+        _post_fault(args.url, None, args.agent_id)
     print(f"done. Open {args.url} to see the incident.")
     return 0
 
@@ -150,11 +165,14 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--workspace", default="tav", help="Kraken paper workspace")
     s.add_argument("--venue", choices=["kraken", "fake"], default="kraken", help="fake needs no network")
     s.add_argument("--port", type=int, default=8787)
+    s.add_argument("--fleet", help="watch several agents: a fleet file (see examples/fleet.yaml)")
+    s.add_argument("--data-dir", default="data/fleet", help="where each agent's log goes with --fleet")
     s.set_defaults(run=serve)
 
     f = sub.add_parser("fault", help="turn a fault on (F1-F5) or clear")
     f.add_argument("scenario", choices=["F1", "F2", "F3", "F4", "F5", "clear"])
     f.add_argument("--url", default=DEFAULT_URL)
+    f.add_argument("--agent-id", default=None, help="needed when several agents are watched")
     f.set_defaults(run=fault)
 
     c = sub.add_parser("scenario", help="run a scripted failure end to end")

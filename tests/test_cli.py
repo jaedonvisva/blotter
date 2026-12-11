@@ -49,3 +49,57 @@ def test_telemetry_prints_numbers_for_a_saved_log(tmp_path, capsys):
 def test_telemetry_does_not_create_a_missing_log(tmp_path):
     assert main(["telemetry", "--db", str(tmp_path / "nope.db")]) == 2
     assert not (tmp_path / "nope.db").exists()
+
+
+FLEET = """
+agents:
+  - id: alpha
+    mandate: mandate.yaml
+  - id: beta
+    workspace: custom-account
+"""
+MANDATE = """
+agent_id: ignored-in-favour-of-the-fleet-entry
+limits: {max_exposure_usd: 2500, max_order_usd: 1000}
+exit_rules: [{name: r, signal: momentum_5m, condition: "< 0", action: flat}]
+"""
+
+
+def test_fleet_file_lists_agents_with_their_own_mandate_and_account(tmp_path):
+    from trade_agent_view.fleet import load_fleet
+
+    (tmp_path / "fleet.yaml").write_text(FLEET)
+    (tmp_path / "mandate.yaml").write_text(MANDATE)
+    specs = load_fleet(tmp_path / "fleet.yaml")
+    assert [s.id for s in specs] == ["alpha", "beta"]
+    assert specs[0].mandate.agent_id == "alpha" and specs[0].mandate.max_exposure_usd == 2500
+    assert specs[1].mandate.max_exposure_usd == 10000  # no mandate file: defaults
+    assert specs[0].workspace == "tav-alpha" and specs[1].workspace == "custom-account"
+
+
+@pytest.mark.parametrize("text, message", [
+    ("agents: []", "at least one"),
+    ("agents: [{id: a}, {id: a}]", "twice"),
+    ("agents: [{mandate: x.yaml}]", "needs an id"),
+    ("agents: [{id: a, mandate: missing.yaml}]", "missing.yaml"),
+])
+def test_bad_fleet_files_say_what_is_wrong(tmp_path, text, message):
+    from trade_agent_view.fleet import load_fleet
+
+    (tmp_path / "fleet.yaml").write_text(text)
+    with pytest.raises(SystemExit, match=message):
+        load_fleet(tmp_path / "fleet.yaml")
+
+
+def test_serve_builds_one_core_and_one_log_per_agent(tmp_path):
+    import argparse
+    from trade_agent_view.cli import build_cores
+
+    (tmp_path / "fleet.yaml").write_text(FLEET)
+    (tmp_path / "mandate.yaml").write_text(MANDATE)
+    args = argparse.Namespace(fleet=str(tmp_path / "fleet.yaml"), data_dir=str(tmp_path / "logs"), venue="fake",
+                              mandate=None, db=None, workspace=None)
+    cores = build_cores(args)
+    assert [c.mandate.agent_id for c in cores] == ["alpha", "beta"]
+    assert (tmp_path / "logs" / "alpha.db").exists() and (tmp_path / "logs" / "beta.db").exists()
+    assert cores[0].store is not cores[1].store
