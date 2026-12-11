@@ -50,6 +50,6 @@ def router(core: RecorderCore) -> APIRouter:
                 "json": json.dumps(e.to_json(), indent=2)} for e in found.events]
         return templates.get_template("incident.html").render(
             incident=found, rows=timeline_rows(found), ledgers=ledger_columns(found, events),
-            raw=raw, chain_ok=chain_ok, bad_seq=bad_seq)
+            raw=raw, chain_ok=chain_ok, bad_seq=bad_seq, status=core.status())
 
     return pages

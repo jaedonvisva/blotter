@@ -2,43 +2,42 @@
 {% set page = "agent" %}
 {% block head %}<meta http-equiv="refresh" content="5">{% endblock %}
 {% block title %}Agent activity{% endblock %}
+{% block crumbs %}<b>Agent activity</b>{% endblock %}
 {% block body %}
-<h1>Agent activity</h1>
-<div class="muted">{{ status.agent_id }} · everything the agent decided, believed, read and sent, newest first</div>
-<div class="status">
-  {% if status.recording %}<span class="badge good">Recording</span>{% else %}<span class="badge bad">NOT RECORDING</span>{% endif %}
-  {% if status.fault %}<span class="badge high">Fault injection active: {{ status.fault }}</span>{% endif %}
+<div class="strip">
+  <div><b>{{ telemetry.decisions.total }}</b> decisions</div>
+  <div><b>{{ telemetry.orders.sent }}</b> order{{ "s" if telemetry.orders.sent != 1 }} sent</div>
+  <div><b>{{ telemetry.orders.blocked }}</b> blocked</div>
+  <div><b>{{ telemetry.orders.rejected }}</b> rejected</div>
+  <div><b>{{ telemetry.orders.filled }}</b> filled</div>
+  <div {% if telemetry.alerts %}class="bad"{% endif %}><b>{{ telemetry.alerts|length }}</b> alert{{ "s" if telemetry.alerts|length != 1 }}</div>
+  <div><b>{% if telemetry.order_latency_ms.count %}{{ telemetry.order_latency_ms.median|round|int }} ms{% else %}-{% endif %}</b> order reply, median</div>
+  <div><b>{% if telemetry.polls.median_gap_s %}{{ telemetry.polls.median_gap_s }}s{% else %}-{% endif %}</b> exchange poll</div>
+  <div {% if telemetry.gaps %}class="bad"{% endif %}><b>{{ telemetry.gaps }}</b> gap{{ "s" if telemetry.gaps != 1 }} in watching</div>
+  <div><b>{{ telemetry.chain_events }}</b> events · <a href="/api/telemetry">all numbers</a></div>
 </div>
-<div class="card muted">
-  {{ telemetry.decisions.total }} decisions ·
-  {{ telemetry.orders.sent }} order{{ "s" if telemetry.orders.sent != 1 }} sent ·
-  {{ telemetry.orders.blocked }} blocked · {{ telemetry.orders.rejected }} rejected ·
-  {{ telemetry.orders.filled }} filled ·
-  {{ telemetry.alerts|length }} alert{{ "s" if telemetry.alerts|length != 1 }}
-  {% if telemetry.order_latency_ms.count %} · order reply {{ (telemetry.order_latency_ms.median)|round|int }} ms median{% endif %}
-  {% if telemetry.polls.median_gap_s %} · exchange polled every {{ telemetry.polls.median_gap_s }}s{% endif %}
-  · {{ telemetry.chain_events }} events{% if telemetry.gaps %} · <span class="bad">{{ telemetry.gaps }} gap{{ "s" if telemetry.gaps != 1 }} in watching</span>{% endif %}
-  · <a href="/api/telemetry">all numbers</a>
-</div>
-<div class="pills">
+<div class="filters">
   {% for key, label in [("all", "Everything"), ("decisions", "Decisions and beliefs"), ("orders", "Orders and replies"),
                         ("reads", "Reads"), ("alerts", "Alerts")] %}
   <a href="/agent?show={{ key }}" {% if show == key %}class="here"{% endif %}>{{ label }}</a>
   {% endfor %}
 </div>
-<h2>{{ total }} row{{ "s" if total != 1 }}{% if total > rows|length %}, showing the latest {{ rows|length }}{% endif %}</h2>
-{% if not rows %}
-<div class="card muted">Nothing from the agent yet.</div>
-{% else %}
-<div class="card scroll"><table>
-{% for r in rows %}
-  <tr class="{{ r.source }}">
-    <td class="time times">{{ r.time }}{% if r.count > 1 %}<br><span class="muted">to {{ r.last_time }}</span>{% endif %}</td>
-    <td class="kind">{{ r.kind }}</td>
-    <td>{{ r.text }}{% if r.count > 1 %} <span class="muted">×{{ r.count }}</span>{% endif %}</td>
-    <td class="note">{% if "stale" in r.note %}<span class="stale">{{ r.note }}</span>{% else %}{{ r.note }}{% endif %}</td>
-  </tr>
-{% endfor %}
-</table></div>
-{% endif %}
+<section class="panel">
+  <h2>{{ total }} row{{ "s" if total != 1 }}{% if total > rows|length %}, showing the latest {{ rows|length }}{% endif %}
+    <small>newest first</small></h2>
+  {% if not rows %}
+  <div class="empty">Nothing from the agent yet.</div>
+  {% else %}
+  <div class="scroll"><table><tbody>
+  {% for r in rows %}
+    <tr class="{{ r.source }}">
+      <td class="time">{{ r.time }}{% if r.count > 1 %}<br>to {{ r.last_time }}{% endif %}</td>
+      <td class="kind">{{ r.kind }}</td>
+      <td>{{ r.text }}{% if r.count > 1 %} <span class="muted mono">×{{ r.count }}</span>{% endif %}</td>
+      <td class="note">{% if "stale" in r.note %}<span class="stale">{{ r.note }}</span>{% else %}{{ r.note }}{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody></table></div>
+  {% endif %}
+</section>
 {% endblock %}

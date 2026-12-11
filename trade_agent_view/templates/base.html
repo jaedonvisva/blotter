@@ -3,59 +3,142 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
 {% block head %}{% endblock %}
 <title>{% block title %}Flight recorder{% endblock %}</title>
 <style>
-  :root { --bg:#fbfbfa; --card:#fff; --text:#1a1c1e; --muted:#6a7076; --line:#e3e4e2;
-          --agent:#7a4fd0; --proxy:#1668c7; --venue:#0f7a52; --alert:#c2332b; --system:#6a7076;
-          --mark:#fff3d1; }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg:#131517; --card:#1b1e21; --text:#e8e9ea; --muted:#9aa1a8; --line:#2d3135;
-            --agent:#b395f0; --proxy:#6cb0f5; --venue:#52c796; --alert:#ff7b72; --system:#9aa1a8;
-            --mark:#3d3210; }
+  :root {
+    --canvas:#111418; --rail:#0d0f12; --panel:#1c2127; --head:#252a31; --hover:#2a3038;
+    --line:#2f343c; --line-soft:#252a31;
+    --text:#d3d8de; --strong:#f6f7f9; --muted:#8f99a8; --faint:#5f6b7c;
+    --blue:#4c90f0; --blue-bg:#1a3050; --red:#e76a6e; --red-bg:#42202a; --amber:#ec9a3c; --amber-bg:#3a2a14;
+    --green:#32a467; --green-bg:#16301f; --violet:#c274c2; --mark:#3a3015;
+    --mono:ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   }
-  * { box-sizing: border-box; }
-  body { margin:0; background:var(--bg); color:var(--text);
-         font:15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-  main { max-width:1000px; margin:0 auto; padding:28px 20px 80px; }
-  a { color:var(--proxy); }
-  h1 { font-size:22px; margin:6px 0 2px; }
-  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.07em; color:var(--muted); margin:34px 0 10px; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
-  .muted { color:var(--muted); }
-  .badge { display:inline-block; font-size:12px; font-weight:600; padding:1px 9px; border-radius:99px;
-           border:1px solid currentColor; }
-  .critical, .bad { color:var(--alert); } .high { color:#c07a00; } .good { color:var(--venue); }
-  .status { display:flex; flex-wrap:wrap; gap:8px; margin:14px 0; }
-  ul.incidents { list-style:none; padding:0; display:grid; gap:10px; }
-  table { width:100%; border-collapse:collapse; }
-  td { padding:7px 10px; border-top:1px solid var(--line); vertical-align:top; }
-  tr:first-child td { border-top:0; }
-  td.time { white-space:nowrap; font-variant-numeric:tabular-nums; color:var(--muted); width:1%; }
-  td.kind { white-space:nowrap; font-weight:600; width:1%; }
-  tr.agent td.kind { color:var(--agent); } tr.proxy td.kind { color:var(--proxy); }
-  tr.venue td.kind { color:var(--venue); } tr.alert td.kind { color:var(--alert); }
-  tr.system td.kind { color:var(--system); }
-  tr.divergence td { background:var(--mark); }
-  .flag { font-weight:700; color:var(--alert); white-space:nowrap; margin-left:8px; }
-  .ledgers { display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:12px; }
-  .ledgers h3 { margin:0; font-size:15px; } .ledgers ul { padding-left:18px; margin:10px 0 0; }
-  details { border-top:1px solid var(--line); padding:6px 0; }
-  summary { cursor:pointer; font-family:ui-monospace, Menlo, monospace; font-size:13px; }
-  pre { overflow-x:auto; font-size:12px; }
+  * { box-sizing:border-box; }
+  html { background:var(--canvas); }
+  body { margin:0; color:var(--text); background:var(--canvas); font:13px/1.45 -apple-system, "SF Pro Text", Inter, "Segoe UI", system-ui, sans-serif;
+         display:grid; grid-template-columns:200px minmax(0, 1fr); min-height:100vh; }
+  a { color:var(--blue); text-decoration:none; } a:hover { text-decoration:underline; }
+  :focus-visible { outline:2px solid var(--blue); outline-offset:1px; }
+  .mono { font-family:var(--mono); font-variant-numeric:tabular-nums; }
+  .muted { color:var(--muted); } .good { color:var(--green); } .bad { color:var(--red); }
+
+  /* shell */
+  .rail { background:var(--rail); border-right:1px solid var(--line); padding:14px 0; position:sticky; top:0; height:100vh;
+          display:flex; flex-direction:column; }
+  .brand { display:flex; align-items:center; gap:9px; padding:2px 16px 16px; color:var(--strong); font-weight:600; letter-spacing:.01em; }
+  .mark { width:14px; height:14px; border:2px solid var(--blue); border-radius:2px; position:relative; }
+  .mark::after { content:""; position:absolute; inset:2px; background:var(--blue); }
+  .rail nav a { display:block; padding:7px 16px 7px 14px; color:var(--muted); border-left:2px solid transparent; }
+  .rail nav a:hover { background:var(--panel); color:var(--text); text-decoration:none; }
+  .rail nav a.here { color:var(--strong); background:var(--panel); border-left-color:var(--blue); }
+  .rail .foot { margin-top:auto; padding:0 16px; color:var(--faint); font-size:12px; }
+  .rail .foot b { display:block; color:var(--muted); font-weight:500; font-family:var(--mono); }
+  .stage { min-width:0; display:flex; flex-direction:column; }
+  .top { display:flex; align-items:center; gap:12px; flex-wrap:wrap; padding:0 20px; min-height:44px; border-bottom:1px solid var(--line);
+         background:var(--rail); }
+  .crumbs { color:var(--muted); } .crumbs b { color:var(--strong); font-weight:600; }
+  .chips { margin-left:auto; display:flex; gap:6px; flex-wrap:wrap; padding:6px 0; }
+  main { padding:20px; display:grid; gap:16px; align-content:start; max-width:1500px; width:100%; }
+
+  /* tags and chips */
+  .tag { display:inline-flex; align-items:center; gap:6px; height:20px; padding:0 8px; border-radius:2px; font-size:12px; font-weight:600;
+         background:var(--head); color:var(--muted); white-space:nowrap; }
+  .tag::before { content:""; width:6px; height:6px; border-radius:50%; background:currentColor; }
+  .tag.good { background:var(--green-bg); color:var(--green); } .tag.bad, .tag.critical { background:var(--red-bg); color:var(--red); }
+  .tag.high { background:var(--amber-bg); color:var(--amber); } .tag.medium { background:var(--blue-bg); color:var(--blue); }
+  .tag.flat::before { display:none; }
+
+  /* panels */
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:2px; min-width:0; }
+  .panel > h2 { margin:0; padding:0 12px; height:34px; display:flex; align-items:center; gap:10px; background:var(--head);
+                border-bottom:1px solid var(--line); font-size:12px; font-weight:600; color:var(--strong); letter-spacing:.02em; }
+  .panel > h2 small { margin-left:auto; font-weight:400; color:var(--muted); font-size:12px; }
+  .pad { padding:12px; }
+  .empty { padding:22px 12px; color:var(--muted); }
   .scroll { overflow-x:auto; }
-  nav { display:flex; gap:18px; margin-bottom:6px; font-size:14px; }
-  nav a { text-decoration:none; color:var(--muted); } nav a.here { color:var(--text); font-weight:600; }
-  .pills { display:flex; flex-wrap:wrap; gap:8px; margin:10px 0 0; }
-  .pills a { text-decoration:none; border:1px solid var(--line); border-radius:99px; padding:1px 11px; font-size:13px; }
-  .pills a.here { background:var(--text); color:var(--bg); border-color:var(--text); }
-  td.note { color:var(--muted); font-size:13px; white-space:nowrap; text-align:right; }
-  td.note .stale { color:var(--alert); font-weight:600; }
-  .times { white-space:nowrap; }
+
+  /* tables */
+  table { width:100%; border-collapse:collapse; }
+  th { text-align:left; font-weight:500; color:var(--muted); font-size:12px; padding:6px 12px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  td { padding:6px 12px; border-top:1px solid var(--line-soft); vertical-align:top; }
+  tr:first-child td { border-top:0; }
+  tbody tr:hover td { background:var(--hover); }
+  td.time { white-space:nowrap; width:1%; color:var(--muted); font-family:var(--mono); font-size:12px; font-variant-numeric:tabular-nums; }
+  td.kind { white-space:nowrap; width:1%; font-weight:600; }
+  td.note { white-space:nowrap; text-align:right; color:var(--muted); font-family:var(--mono); font-size:12px; }
+  td.note .stale { color:var(--red); }
+  tr.agent td.kind { color:var(--violet); } tr.proxy td.kind { color:var(--blue); } tr.venue td.kind { color:var(--green); }
+  tr.alert td.kind { color:var(--red); } tr.system td.kind { color:var(--muted); }
+  tr.agent td:first-child, tr.proxy td:first-child, tr.venue td:first-child, tr.alert td:first-child, tr.system td:first-child { box-shadow:inset 3px 0 0 var(--bar, transparent); }
+  tr.agent { --bar:var(--violet); } tr.proxy { --bar:var(--blue); } tr.venue { --bar:var(--green); }
+  tr.alert { --bar:var(--red); } tr.system { --bar:var(--faint); }
+  tr.divergence td { background:var(--mark); }
+  tr.divergence:hover td { background:var(--mark); }
+  .flag { margin-left:10px; color:var(--amber); font-weight:600; white-space:nowrap; }
+
+  /* metric strip */
+  .strip { display:grid; grid-template-columns:repeat(auto-fit, minmax(118px, 1fr)); background:var(--panel); border:1px solid var(--line); border-radius:2px; }
+  .strip div { padding:9px 12px; border-left:1px solid var(--line); color:var(--muted); font-size:12px; }
+  .strip div:first-child { border-left:0; }
+  .strip b { display:block; color:var(--strong); font:600 18px/1.2 var(--mono); }
+  .strip .bad b { color:var(--red); }
+  .filters { display:flex; gap:0; }
+  .filters a { padding:5px 12px; border:1px solid var(--line); margin-left:-1px; color:var(--muted); background:var(--panel); }
+  .filters a:first-child { margin-left:0; border-radius:2px 0 0 2px; } .filters a:last-child { border-radius:0 2px 2px 0; }
+  .filters a:hover { text-decoration:none; color:var(--text); }
+  .filters a.here { background:var(--blue-bg); border-color:var(--blue); color:var(--strong); position:relative; }
+
+  /* incident page */
+  .id-head { padding:14px 16px; display:grid; gap:6px; }
+  .id-head h1 { margin:0; font-size:20px; font-weight:600; color:var(--strong); }
+  .id-head .meta { color:var(--muted); font-family:var(--mono); font-size:12px; }
+  .cols { display:grid; grid-template-columns:minmax(0, 1.55fr) minmax(300px, 1fr); gap:16px; align-items:start; }
+  .cols > #timeline { grid-column:1; grid-row:1 / span 2; }
+  .cols > #ledgers { grid-column:2; grid-row:1; } .cols > #cause { grid-column:2; grid-row:2; }
+  .ledger { padding:10px 12px; border-top:1px solid var(--line-soft); }
+  .ledger:first-child { border-top:0; }
+  .ledger h3 { margin:0; font-size:13px; font-weight:600; color:var(--strong); }
+  .ledger p { margin:0 0 6px; color:var(--muted); font-size:12px; }
+  .ledger ul { margin:0; padding:0; list-style:none; display:grid; gap:3px; }
+  .ledger li { padding-left:10px; border-left:2px solid var(--line); }
+  .cause strong { display:block; font-size:15px; color:var(--strong); margin-bottom:6px; }
+  .raw details { border-top:1px solid var(--line-soft); padding:5px 12px; }
+  .raw details:first-of-type { border-top:0; }
+  .raw summary { cursor:pointer; font-family:var(--mono); font-size:12px; color:var(--muted); }
+  .raw summary:hover { color:var(--text); }
+  pre { overflow-x:auto; font:12px/1.5 var(--mono); background:var(--rail); padding:10px; border:1px solid var(--line-soft); }
+
+  @media (max-width: 960px) { .cols { grid-template-columns:1fr; }
+    .cols > #timeline, .cols > #ledgers, .cols > #cause { grid-column:1; grid-row:auto; } }
+  @media (max-width: 720px) { body { grid-template-columns:1fr; } .rail { position:static; height:auto; flex-direction:row; align-items:center; padding:6px 0; }
+    .brand { padding:0 14px; } .rail .foot { display:none; } main { padding:12px; } }
 </style>
 </head>
-<body><main>
-<nav><a href="/" {% if page == "incidents" %}class="here"{% endif %}>Incidents</a>
-<a href="/agent" {% if page == "agent" %}class="here"{% endif %}>Agent activity</a></nav>
-{% block body %}{% endblock %}</main></body>
+<body>
+<aside class="rail">
+  <div class="brand"><span class="mark"></span>Flight recorder</div>
+  <nav>
+    <a href="/" {% if page == "incidents" %}class="here"{% endif %}>Incidents</a>
+    <a href="/agent" {% if page == "agent" %}class="here"{% endif %}>Agent activity</a>
+  </nav>
+  <div class="foot">paper trading only<b>{{ status.agent_id if status else "" }}</b></div>
+</aside>
+<div class="stage">
+  <header class="top">
+    <div class="crumbs">{% block crumbs %}{% endblock %}</div>
+    {% if status %}
+    <div class="chips">
+      {% if status.recording %}<span class="tag good">Recording</span>{% else %}<span class="tag bad">NOT RECORDING</span>{% endif %}
+      {% if status.venue_reachable %}<span class="tag good">Exchange reachable</span>{% else %}<span class="tag bad">Exchange unreachable: not watching</span>{% endif %}
+      {% if status.chain_ok %}<span class="tag good">Log intact</span>{% else %}<span class="tag bad">Log tampered at event {{ status.chain_bad_seq }}</span>{% endif %}
+      {% if status.unverified %}<span class="tag high">Agent state unverified: no belief since its last order</span>{% endif %}
+      {% if status.fault %}<span class="tag high">Fault injection active: {{ status.fault }}</span>{% endif %}
+    </div>
+    {% endif %}
+  </header>
+  <main>{% block body %}{% endblock %}</main>
+</div>
+</body>
 </html>
