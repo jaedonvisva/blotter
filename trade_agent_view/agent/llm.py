@@ -31,17 +31,20 @@ def llm_decide(base_url: str, model: str, api_key: str, transport: httpx.BaseTra
     def decide(obs: dict) -> Decision:
         limits = {"max_exposure_usd": 10000, "max_order_usd": 5000, **obs["limits"]}
         state = {k: v for k, v in obs.items() if k != "limits"}
+        messages = [{"role": "system", "content": MANDATE.format(**limits)},
+                    {"role": "user", "content": json.dumps(state)}]
         try:
-            response = client.post("chat/completions", json={
-                "model": model, "tools": [TOOL],
-                "messages": [{"role": "system", "content": MANDATE.format(**limits)},
-                             {"role": "user", "content": json.dumps(state)}]})
+            response = client.post("chat/completions", json={"model": model, "tools": [TOOL], "messages": messages})
             response.raise_for_status()
-            call = response.json()["choices"][0]["message"]["tool_calls"][0]
+            body = response.json()
+            call = body["choices"][0]["message"]["tool_calls"][0]
             args = json.loads(call["function"]["arguments"])
             if args["action"] not in ("buy", "sell", "hold"):
                 raise ValueError(args["action"])
-            return Decision(args["action"], max(0.0, float(args.get("usd") or 0)), str(args.get("why", "")))
+            # The model we asked for, the version the endpoint says answered, and what was said each way.
+            trace = {"model": model, "model_version": str(body.get("model") or model), "prompt": messages,
+                     "response": call["function"]["arguments"]}
+            return Decision(args["action"], max(0.0, float(args.get("usd") or 0)), str(args.get("why", "")), trace)
         except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
             log.warning("model reply unusable, holding: %r", exc)
             return Decision("hold", why=f"model reply unusable: {type(exc).__name__}")

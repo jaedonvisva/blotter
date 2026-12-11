@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from .activity import _decision_title, data_age
+from .activity import _decision_title, data_age, model_of
 from .config import Mandate
 from .events import Event
 from .present import Describer, usd
@@ -12,6 +12,11 @@ from .present import Describer, usd
 def ago(now: datetime, then: datetime) -> str:
     s = max(0, int((now - then).total_seconds()))
     return f"{s}s ago" if s < 90 else f"{s // 60}m ago" if s < 5400 else f"{s // 3600}h ago"
+
+
+def _model_text(payload: dict) -> str | None:
+    m = model_of(payload)
+    return f"{m['name']} {m['version']}".strip() if m and m["version"] else (m["name"] if m else None)
 
 
 def _latest(events: list[Event], *types: str, source: str | None = None) -> Event | None:
@@ -37,7 +42,7 @@ def now_panel(events: list[Event], mandate: Mandate, now: datetime, card: dict) 
         age = data_age(decision)
         last = {"title": _decision_title(decision, d), "why": decision.payload.get("why", ""),
                 "ago": ago(now, decision.ts), "stale": age is not None and age >= mandate.max_input_age_seconds,
-                "data_age": age}
+                "data_age": age, "model": _model_text(decision.payload)}
 
     if card["state"] == "alerting" and alert:
         reason = alert.payload.get("reason", "")

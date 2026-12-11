@@ -28,7 +28,7 @@
     <div class="tile"><span class="who">Exchange says</span><b>{{ now.exchange.position }}</b><span>{{ now.exchange.orders }}</span></div>
     {% if now.last_decision %}
     <div class="tile last"><span class="who">Last decision, {{ now.last_decision.ago }}</span><b>{{ now.last_decision.title }}</b>
-      <span>{{ now.last_decision.why or "no reason given" }}{% if now.last_decision.data_age is not none %} · data {{ now.last_decision.data_age|round|int }}s old{% if now.last_decision.stale %}, stale{% endif %}{% endif %}</span></div>
+      <span>{{ now.last_decision.why or "no reason given" }}{% if now.last_decision.model %} · model {{ now.last_decision.model }}{% endif %}{% if now.last_decision.data_age is not none %} · data {{ now.last_decision.data_age|round|int }}s old{% if now.last_decision.stale %}, stale{% endif %}{% endif %}</span></div>
     {% endif %}
   </div>
   {% endif %}
@@ -72,6 +72,7 @@
           </span>
         </header>
         {% if b.why %}<div class="why">{{ b.why }}</div>{% endif %}
+        {% if b.model %}<div class="modelline">Model <b>{{ b.model.name }}</b>{% if b.model.version %} {{ b.model.version }}{% endif %}{% if b.model.prompt %} · prompt #{{ b.model.prompt }}{% endif %}{% if b.model.response %} · response #{{ b.model.response }}{% endif %}</div>{% endif %}
         {% if b.steps %}
         <ol class="flow">
           {% for st in b.steps %}<li class="{{ 'bad' if st.bad }}"><span class="who">{{ st.label }}</span><span>{{ st.text }}</span></li>{% endfor %}

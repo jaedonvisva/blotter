@@ -16,6 +16,7 @@ class Decision:
     action: str  # buy | sell | hold
     usd: float = 0.0
     why: str = ""
+    trace: dict | None = None  # model, model_version, prompt, response: what produced this decision
 
 
 def rule_decide(obs: dict) -> Decision:
@@ -69,8 +70,9 @@ class MomentumAgent:
         # "Sell" always means go flat, which is what the mandate's exit rule asks for.
         volume = round(position if choice.action == "sell" else choice.usd / price, 8)
         if choice.action == "sell" and position <= DUST:
-            choice = Decision("hold", why=choice.why)
-        decision = rec.decision(choice.action, volume if choice.action != "hold" else 0, choice.why, [snap])
+            choice = Decision("hold", why=choice.why, trace=choice.trace)
+        decision = rec.decision(choice.action, volume if choice.action != "hold" else 0, choice.why, [snap],
+                                **(choice.trace or {}))
         if choice.action in ("buy", "sell") and volume > DUST:
             rec.call_tool(f"kraken_paper_{choice.action}", {"pair": "BTCUSD", "volume": f"{volume:.8f}"},
                           decision=decision)

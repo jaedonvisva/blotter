@@ -5,6 +5,7 @@ import asyncio
 import json
 import logging
 import math
+import re
 import threading
 import uuid
 from datetime import datetime, timedelta
@@ -51,6 +52,12 @@ def validate_agent_event(type: str, payload: dict) -> None:
             for item in payload["inputs"]:
                 item["feed"]
                 parse_ts(item["as_of"])
+            for key in ("model", "model_version"):
+                if key in payload and not (isinstance(payload[key], str) and len(payload[key]) <= 200):
+                    raise ValueError(f"{key} must be text of at most 200 characters")
+            for key in ("prompt_hash", "response_hash"):
+                if key in payload and not (isinstance(payload[key], str) and re.fullmatch(r"[0-9a-f]{64}", payload[key])):
+                    raise ValueError(f"{key} must be a SHA-256 hash in lowercase hex")
     except (KeyError, TypeError) as exc:
         raise ValueError(f"malformed {type}: missing or wrong field {exc}") from exc
 

@@ -38,7 +38,9 @@ def summarize(events: list[Event]) -> dict:
         "chain_events": len(events),
         "span_s": round((events[-1].ts - events[0].ts).total_seconds(), 1) if events else 0,
         "events_by_type": dict(Counter(e.type for e in events)),
-        "decisions": {"total": len(decisions), "by_action": dict(Counter(e.payload["action"] for e in decisions))},
+        "decisions": {"total": len(decisions), "by_action": dict(Counter(e.payload["action"] for e in decisions)),
+                      "by_model": dict(Counter(f"{e.payload['model']} {e.payload.get('model_version') or ''}".strip()
+                                               for e in decisions if "model" in e.payload))},
         "orders": {"sent": sum(i.payload["forwarded"] for i in intents.values()),
                    "blocked": sum(not i.payload["forwarded"] for i in intents.values()),
                    "rejected": rejected,

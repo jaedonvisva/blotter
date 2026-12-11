@@ -72,9 +72,18 @@ def _add(block: dict, row: dict) -> None:
     block["has_order"] = any(l["kind"] == "Order" for l in block["lines"])
 
 
+def model_of(payload: dict) -> dict | None:
+    """Which model made a decision, if the agent said. Hashes are shortened for reading; the log has them whole."""
+    if "model" not in payload:
+        return None
+    short = lambda key: (payload.get(key) or "")[:10] or None  # noqa: E731
+    return {"name": payload["model"], "version": payload.get("model_version"), "prompt": short("prompt_hash"),
+            "response": short("response_hash")}
+
+
 def _block(title: str, row: dict, why: str = "", decision_id: str | None = None, age: float | None = None,
-           stale: bool = False) -> dict:
-    return {"title": title, "why": why, "decision_id": decision_id, "time": row["time"], "last_time": row["time"],
+           stale: bool = False, model: dict | None = None) -> dict:
+    return {"model": model, "title": title, "why": why, "decision_id": decision_id, "time": row["time"], "last_time": row["time"],
             "first_seq": row["seq"], "last_seq": row["seq"], "count": 1, "lines": [], "alerts": 0, "has_order": False,
             "age": age, "stale": stale, "tone": "note"}
 
@@ -130,7 +139,7 @@ def trace(events: list[Event], max_age: float = 30, tail: int | None = None) -> 
         elif e.type == "decision":
             age = data_age(e)
             current = start(_block(_decision_title(e, d), row, e.payload.get("why", ""), e.decision_id, age,
-                                   age is not None and age >= max_age))
+                                   age is not None and age >= max_age, model_of(e.payload)))
             by_decision[e.decision_id] = current
         elif e.type == "fault_injected":
             current = start(_block(f"Fault {e.payload['scenario']} injected", row))

@@ -1,6 +1,7 @@
 """What an agent imports. It has no LLM dependency: call whatever model you like, then tell the recorder."""
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import uuid
@@ -14,6 +15,12 @@ from .events import parse_ts, utcnow
 from .venue import ToolResult
 
 log = logging.getLogger("trade_agent_view.sdk")
+
+
+def digest(value) -> str:
+    """SHA-256 of text, or of the canonical JSON of anything else (a list of chat messages, say)."""
+    text = value if isinstance(value, str) else json.dumps(value, sort_keys=True)
+    return hashlib.sha256(text.encode()).hexdigest()
 
 
 class RecorderUnavailable(RuntimeError):
@@ -36,10 +43,21 @@ class Recorder:
         self._log("market_snapshot", snap)
         return snap
 
-    def decision(self, action: str, size_btc: float, why: str, inputs: list[dict]) -> str:
+    def decision(self, action: str, size_btc: float, why: str, inputs: list[dict], *, model: str | None = None,
+                 model_version: str | None = None, prompt=None, response=None) -> str:
+        """`model` names the model that made the call and `model_version` the exact version the provider reported.
+        `prompt` and `response` are what it was asked and what it answered: only their SHA-256 hashes are recorded,
+        so the log can show which exchange a decision came from without holding the text."""
         decision_id = str(uuid.uuid4())
-        self._log("decision", {"action": action, "size_btc": size_btc, "why": why, "inputs": inputs,
-                               "client_ts": self.clock().isoformat()}, decision_id)
+        payload = {"action": action, "size_btc": size_btc, "why": why, "inputs": inputs,
+                   "client_ts": self.clock().isoformat()}
+        for key, value in (("model", model), ("model_version", model_version)):
+            if value is not None:
+                payload[key] = value
+        for key, value in (("prompt_hash", prompt), ("response_hash", response)):
+            if value is not None:
+                payload[key] = digest(value)
+        self._log("decision", payload, decision_id)
         return decision_id
 
     def belief(self, position_btc: float, open_orders: list[dict]) -> None:
