@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "trade-agent-view"
+version = "0.1.0"
+description = "Flight recorder for AI trading agents"
+requires-python = ">=3.11"
+dependencies = ["mcp>=2.3,<3", "fastapi", "uvicorn", "jinja2", "pyyaml", "httpx"]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[project.scripts]
+tav = "trade_agent_view.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["trade_agent_view*"]
+
+[tool.setuptools.package-data]
+trade_agent_view = ["templates/*.html"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
