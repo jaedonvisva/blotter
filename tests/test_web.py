@@ -155,3 +155,41 @@ def test_a_gap_that_hit_every_agent_is_listed_once(tmp_path):
     with web(*again) as c:
         page = text(c.get("/").text)
     assert page.count("Recorder was not running from") == 1
+
+
+def live_payload(html):
+    import json
+    return json.loads(re.search(r'<script type="application/json" id="live-data">(.*?)</script>', html, re.S).group(1))
+
+
+def test_pages_update_in_place_instead_of_reloading(fleet, tmp_path):
+    a, b = fleet
+    with web(a, b) as c:
+        play(c, a, tmp_path, "F1")
+        pages = {path: c.get(path).text for path in ("/", "/agents/alpha", "/incidents")}
+    for path, html in pages.items():
+        assert 'http-equiv="refresh"' not in html, path
+        assert 'data-region="chrome-top"' in html and 'data-region="chrome-rail"' in html, path
+    over, agent = pages["/"], pages["/agents/alpha"]
+    for html in (over, agent):
+        assert 'id="livechart"' in html
+    data = live_payload(over)
+    assert {x["id"] for x in data["agents"]} == {"alpha", "beta"} and data["window_s"] == 900
+    assert [x["id"] for x in live_payload(agent)["agents"]] == ["alpha"]
+    assert 'data-region="feed"' in over and 'data-region="cards"' in over and 'data-region="blocks"' in agent
+    assert re.search(r'data-key="alpha:\d+"', over) and re.search(r'data-key="block:\d+"', agent)
+
+
+def test_live_feed_on_the_overview_names_the_agent_and_what_it_did(fleet, tmp_path):
+    a, b = fleet
+    with web(a, b) as c:
+        play(c, a, tmp_path, "F1")
+        feed = text(re.search(r'data-region="feed"(.*?)</section>', c.get("/").text, re.S).group(1))
+    assert "alpha" in feed and "Market buy $4,900" in feed and "Alert (D1)" in feed
+
+
+def test_live_polling_script_is_only_on_pages_that_have_live_regions(fleet):
+    a, _ = fleet
+    with web(a) as c:
+        assert "EventSource" not in c.get("/").text
+        assert "data-region" in c.get("/").text and "livePoll" in c.get("/").text

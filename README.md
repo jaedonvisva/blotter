@@ -43,6 +43,10 @@ tav scenario F1            # an agent that treats a partial fill as a full one
 Open <http://127.0.0.1:8787>. The incident shows the timeline, the three ledgers side by
 side at the first divergence, the root cause, and the raw events.
 
+Pages update themselves: no reloads, just the parts that changed slide or flash in. A **Live** chart scrolls in real
+time (1 to 15 minutes) with a line per agent, order dots and alert pulses, beside a feed of what just happened; a
+header light turns red if the recorder stops answering.
+
 The overview shows every agent as a card (state, position against its cap, latest activity as dots), a day
 strip and a chart of position value against the exposure cap, what needs attention, and who has stopped reporting.
 Click an agent for its **log**: one block per decision, with what the agent read before it, what it sent, how the

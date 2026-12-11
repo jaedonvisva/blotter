@@ -10,7 +10,7 @@ from jinja2 import Environment, PackageLoader
 
 from .activity import filter_blocks, trace
 from .core import RecorderCore
-from .fleetview import agent_card, day_strip, exposure_chart
+from .fleetview import agent_card, day_strip, exposure_chart, live_data, live_feed
 from .incidents import build_incidents
 from .present import gaps, ledger_columns, timeline_rows
 
@@ -44,6 +44,12 @@ def router(fleet: dict[str, RecorderCore]) -> APIRouter:
                 for a, d in data.items() if only in (None, a) for i in d["incidents"]]
         return sorted(rows, key=lambda r: r["started"], reverse=True)
 
+    def live(data: dict, only: str | None = None) -> dict:
+        chosen = {a: d for a, d in data.items() if only in (None, a)}
+        now = max(d["core"].clock() for d in chosen.values())
+        return live_data({a: d["events"] for a, d in chosen.items()},
+                         {a: d["core"].mandate.max_exposure_usd for a, d in chosen.items()}, now)
+
     def pick_day(events: list, day: str | None) -> tuple[list[dict], str]:
         days = day_strip(events)
         return days, day or days[-1]["date"]
@@ -59,6 +65,7 @@ def router(fleet: dict[str, RecorderCore]) -> APIRouter:
                                {a: d["core"].mandate.max_exposure_usd for a, d in data.items()}, selected)
         return templates.get_template("overview.html").render(
             **shell(data, "overview"), cards=cards, days=days, day=selected, chart=chart,
+            live=live(data), feed=live_feed({a: d["events"] for a, d in data.items()}),
             attention=incident_rows(data)[:6], quiet=[c for c in cards if c["problem"]],
             totals={"position": sum(c["position_usd"] for c in cards), "cap": sum(c["exposure_cap"] for c in cards),
                     "orders": sum(c["orders_sent"] for c in cards), "alerts": sum(c["alerts"] for c in cards)},
@@ -81,7 +88,7 @@ def router(fleet: dict[str, RecorderCore]) -> APIRouter:
         blocks = filter_blocks(trace(events, core.mandate.max_input_age_seconds), show, q)[::-1]
         m = core.mandate
         return templates.get_template("agent.html").render(
-            **shell(data, "agent", agent_id), card=d["card"], days=days, day=selected,
+            **shell(data, "agent", agent_id), card=d["card"], days=days, day=selected, live=live(data, agent_id),
             chart=exposure_chart({agent_id: events}, {agent_id: m.max_exposure_usd}, selected),
             blocks=blocks[:BLOCK_LIMIT], matched=len(blocks), show=show, q=q,
             incidents=incident_rows(data, agent_id),

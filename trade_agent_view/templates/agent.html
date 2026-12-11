@@ -1,8 +1,7 @@
 {% extends "base.html" %}
-{% block head %}{% if not q %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
 {% block title %}{{ card.id }}{% endblock %}
 {% block body %}
-<section>
+<section data-region="head">
   <a class="back" href="/">← All agents</a>
   <div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap">
     <span class="avatar" style="width:52px;height:52px;font-size:16px">{{ card.initials }}</span>
@@ -11,16 +10,17 @@
     {% if card.fault %}<span class="tag high">Fault injection active: {{ card.fault }}</span>{% endif %}
     {% if card.problem %}<span class="problem">{{ card.problem }}</span>{% endif %}
   </div>
-</section>
-<div class="stats">
+<div class="stats" style="margin-top:20px">
   <div class="tile"><b>${{ "{:,.0f}".format(card.position_usd) }}</b><span>position, of ${{ "{:,.0f}".format(card.exposure_cap) }} allowed</span></div>
   <div class="tile"><b>{{ card.orders_sent }}</b><span>orders sent</span></div>
   <div class="tile {% if card.alerts %}bad{% endif %}"><b>{{ card.alerts }}</b><span>alerts in {{ card.incidents }} incident{{ "s" if card.incidents != 1 }}</span></div>
   <div class="tile"><b>{{ card.last_seen or "–" }}</b><span>last word from the agent (UTC)</span></div>
 </div>
+</section>
+{% include "_live.html" %}
 {% set extra = "show=" ~ show ~ ("&q=" ~ q|urlencode if q else "") %}
 {% include "_days.html" %}
-{% include "_chart.html" %}
+<div data-region="daychart" data-every="20">{% include "_chart.html" %}</div>
 <div class="split">
   <section class="col">
     <h2 style="margin-bottom:0">Log</h2>
@@ -38,12 +38,12 @@
     </div>
     <p class="muted" style="margin:0">{{ matched }} block{{ "s" if matched != 1 }}{% if matched > blocks|length %}, showing the latest {{ blocks|length }}{% endif %}.
       Each block is one decision with what the agent read before it, what it sent, how the exchange replied and any alerts. Newest first.</p>
+    <div class="blocks" data-region="blocks" data-anchor>
     {% if not blocks %}
       <div class="tile empty">{% if q or show != "all" %}Nothing in the log matches.{% else %}Nothing from the agent yet.{% endif %}</div>
-    {% else %}
-    <div class="blocks">
+    {% endif %}
     {% for b in blocks %}
-      <article class="block {{ b.tone }}">
+      <article class="block {{ b.tone }}" data-key="block:{{ b.first_seq }}" data-sig="{{ b.last_seq }}:{{ b.count }}">
         <header>
           <span class="when">{{ b.time }}{% if b.last_time != b.time %}–{{ b.last_time }}{% endif %}</span>
           <h3>{{ b.title }}</h3>
@@ -67,9 +67,8 @@
       </article>
     {% endfor %}
     </div>
-    {% endif %}
   </section>
-  <div class="col">
+  <div class="col" data-region="side">
     <section>
       <h2>Mandate</h2>
       <div class="tile stack" style="gap:8px">
