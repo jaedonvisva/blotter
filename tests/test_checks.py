@@ -19,7 +19,7 @@ def test_scripted_agent_does_what_its_scenario_claims(tmp_path, scenario):
     assert not failed, [(c.name, c.detail) for c in failed]
 
 
-@pytest.mark.parametrize("scenario, other", [("F1", "F4"), ("F2", "F5"), ("F3", "F1"), ("F4", "F3"), ("F5", "F2")])
+@pytest.mark.parametrize("scenario, other", [("F1", "F4"), ("F2", "F5"), ("F3", "F1"), ("F4", "F3"), ("F5", "F2"), ("F6", "F2"), ("F6", "F1"), ("F2", "F6")])
 def test_checks_fail_on_a_different_scenarios_log(tmp_path, scenario, other):
     w, _ = run(tmp_path, other)
     checks = check_behaviour(scenario, w.events())

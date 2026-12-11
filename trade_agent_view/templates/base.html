@@ -154,6 +154,13 @@
   .rawlog tr.alert td { background:rgba(255,85,114,.08); } .rawlog .seq { color:var(--muted); font-family:var(--mono); white-space:nowrap; }
   .rawlog summary { cursor:pointer; } .rawlog pre { margin:8px 0 4px; padding:10px; background:#08080a; border-radius:8px; overflow:auto; font-size:12px; }
   .src { padding:1px 8px; border-radius:8px; font-size:12px; background:var(--tile-2); } .src.agent { color:var(--purple); } .src.venue { color:var(--green); } .src.proxy { color:var(--yellow); }
+  .chain { margin-bottom:12px; } .chain h2 { margin:0 0 4px; }
+  .links { list-style:none; margin:14px 0 0; padding:0; display:flex; gap:10px; align-items:stretch; overflow-x:auto; }
+  .links li { flex:1 0 160px; background:var(--tile-2); border-radius:12px; padding:12px; position:relative; border-top:3px solid var(--yellow); }
+  .links li:last-child { border-top-color:var(--red); } .links li:first-child { border-top-color:var(--purple); }
+  .links li + li::before { content:"\2192"; position:absolute; left:-14px; top:50%; color:var(--muted); font-size:16px; }
+  .links .when { display:block; color:var(--muted); font:12px var(--mono); } .links .when em { color:var(--faint); font-style:normal; }
+  .links b { display:block; font-size:15px; margin:4px 0; } .links .what { color:var(--muted); font-size:12px; line-height:1.45; }
   .block { background:var(--tile); border-radius:var(--r); border-left:4px solid var(--purple-d); overflow:hidden; }
   .block.trade { border-left-color:var(--yellow); } .block.alert { border-left-color:var(--red); }
   .block.system { border-left-color:var(--faint); } .block.note { border-left-color:var(--faint); }

@@ -1,4 +1,4 @@
-"""Run F1-F5 against real Kraken paper, each with a fresh paper account and log.
+"""Run F1-F6 against real Kraken paper, each with a fresh paper account and log.
 
     .venv/bin/python scripts/acceptance.py [F1 F2 ...]
 """

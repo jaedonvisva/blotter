@@ -8,6 +8,18 @@
   <div class="muted mono">{{ incident.agent_id }} · {{ incident.started.strftime("%Y-%m-%d") }} (UTC)</div>
 </header>
 
+{% if chain %}
+<section class="tile chain" data-region="chain">
+  <h2>Chain of failures</h2>
+  <p class="muted">The failures in this incident in the order the recorder flagged them. The order shows what followed what, not proof that one caused the next.</p>
+  <ol class="links">
+  {% for s in chain %}
+    <li><span class="when">{{ s.time }} <em>{{ s.offset }}</em></span><b>{{ s.stage }}</b><span class="what">{{ s.detail }}</span></li>
+  {% endfor %}
+  </ol>
+</section>
+{% endif %}
+
 <div class="cols">
 <section id="timeline" class="tile flush">
   <div class="head">Timeline <small>{{ rows|length }} events</small></div>

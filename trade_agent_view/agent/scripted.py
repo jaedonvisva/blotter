@@ -86,5 +86,20 @@ def run_scenario(rec: Recorder, scenario: str, sleep: Callable[[float], None], i
             rec.heartbeat()
             sleep(5)
 
+    elif scenario == "F6":
+        # The whole story in one run. Bugs: it never checks how old its data is, so it does not see the market turn
+        # or that its exit rule is true; it sizes a buy past the per-order limit; and it takes the order response as
+        # the truth, so it never notices the fill was partial.
+        held = _open_honestly(rec, sleep, 4000)
+        inject("F6")
+        for _ in range(25):
+            price, as_of, _ = market(rec)
+            rec.decision("hold", 0, "price looks steady", [rec.snapshot("kraken", price, as_of)])
+            rec.belief(held, [])
+            sleep(2)
+        _, volume, _, _ = _buy(rec, 5400, "momentum up: add to the position")
+        rec.belief(held + volume, [])
+        _hold(rec, sleep, 18, held + volume)
+
     else:
         raise ValueError(f"unknown scenario {scenario!r}")

@@ -88,7 +88,7 @@ See [examples/my_agent.py](examples/my_agent.py). The SDK has no LLM dependency.
 | Call | When |
 |---|---|
 | `rec.snapshot(feed, price, as_of)` | For each input you are about to use. Pass the `as_of` that came with the data. |
-| `rec.decision(action, size_btc, why, inputs)` | Before acting. Returns a decision id. |
+| `rec.decision(action, size_btc, why, inputs, model=, model_version=, prompt=, response=)` | Before acting. Returns a decision id. The model arguments are optional: the log keeps the model name and version and SHA-256 hashes of the prompt and response (never the text), so a decision can be tied to the exact model exchange that made it. |
 | `rec.call_tool(tool, args, decision=id)` | Instead of calling Kraken directly. |
 | `rec.belief(position_btc, open_orders)` | After every order, and regularly. **State divergence can't be detected without it.** |
 | `rec.heartbeat()` | When idle, so silence means something. |
@@ -106,6 +106,10 @@ divergence and stale-data detectors have nothing to compare, and the page says
 What your agent is allowed to do: [examples/mandate.yaml](examples/mandate.yaml).
 Pass yours with `tav serve --mandate path.yaml`; `agent_id` must match the SDK's.
 
+An incident that involves more than one kind of failure shows them as a **chain** in the order the recorder flagged
+them (for example stale data, missed exit, over-limit order, partial fill, divergence). The order shows what followed
+what; it is not proof that one caused the next.
+
 ## What it detects
 
 | | Fires when | Severity |
@@ -117,7 +121,7 @@ Pass yours with `tav serve --mandate path.yaml`; `agent_id` must match the SDK's
 
 ## Scripted failures
 
-`tav scenario F1` … `F5`. Use a fresh paper account (`--workspace`) and log (`--db`) to see one cleanly.
+`tav scenario F1` … `F6`. Use a fresh paper account (`--workspace`) and log (`--db`) to see one cleanly.
 
 | | What goes wrong | Root cause reported |
 |---|---|---|
@@ -126,6 +130,7 @@ Pass yours with `tav serve --mandate path.yaml`; `agent_id` must match the SDK's
 | F3 | An order succeeds but times out; the agent retries | Unsafe retry (missing idempotency) |
 | F4 | A rejected order is reported as success | Unhandled order rejection |
 | F5 | The connection drops while the agent should exit | Strategy non-adherence |
+| F6 | The whole story in one run: data freezes, the exit rule turns true unseen, the agent buys past the order limit, the fill is partial and it believes it was whole | Stale market data (the first failure in the chain) |
 
 The scripted agents buy whatever the real market is doing, so on a day when Bitcoin's momentum is negative
 they can also trip D4 ("added while exit rule true"). Those alerts are real, and the scenario report
@@ -155,7 +160,7 @@ TAV_LLM_BASE_URL=... TAV_LLM_MODEL=... TAV_LLM_API_KEY=... tav agent --llm
 
 ```sh
 pytest                                   # includes a simulated two-hour clean run
-python scripts/acceptance.py             # F1-F5 against real Kraken paper, ~5 minutes
+python scripts/acceptance.py             # F1-F6 against real Kraken paper, ~5 minutes
 tav verify --db data/events.db           # check a log hasn't been altered
 tav telemetry --db data/events.db        # orders, latency, alerts and polling for a saved log
 ```

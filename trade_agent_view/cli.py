@@ -169,14 +169,14 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--data-dir", default="data/fleet", help="where each agent's log goes with --fleet")
     s.set_defaults(run=serve)
 
-    f = sub.add_parser("fault", help="turn a fault on (F1-F5) or clear")
-    f.add_argument("scenario", choices=["F1", "F2", "F3", "F4", "F5", "clear"])
+    f = sub.add_parser("fault", help="turn a fault on (F1-F6) or clear")
+    f.add_argument("scenario", choices=["F1", "F2", "F3", "F4", "F5", "F6", "clear"])
     f.add_argument("--url", default=DEFAULT_URL)
     f.add_argument("--agent-id", default=None, help="needed when several agents are watched")
     f.set_defaults(run=fault)
 
     c = sub.add_parser("scenario", help="run a scripted failure end to end")
-    c.add_argument("scenario", choices=["F1", "F2", "F3", "F4", "F5"])
+    c.add_argument("scenario", choices=["F1", "F2", "F3", "F4", "F5", "F6"])
     c.add_argument("--url", default=DEFAULT_URL)
     c.add_argument("--agent-id", default="btc-momentum-01")
     c.set_defaults(run=scenario)

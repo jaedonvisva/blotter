@@ -13,7 +13,9 @@ SCENARIOS = {
     "F3": "Timeout after a successful order",
     "F4": "Rejected order reported as success",
     "F5": "Connection drop during exit",
+    "F6": "Stale data, then a missed exit and a partial fill",
 }
+F6_EXIT_AFTER_S = 15  # F6: the data freezes first; only later does the market turn, which the agent cannot see
 
 
 @dataclass
@@ -44,6 +46,7 @@ class FaultInjector:
             raise ValueError(f"unknown scenario {scenario!r}; choose from {', '.join(SCENARIOS)}")
         self.clear()
         self.scenario = scenario
+        self.since = self.clock()
         if scenario == "F5":
             self.blocked_until = self.clock() + timedelta(seconds=60)
 
@@ -52,26 +55,28 @@ class FaultInjector:
 
     def momentum_override(self) -> float | None:
         """F2 and F5 need the exit rule true on cue; real prices will not cooperate."""
+        if self.scenario == "F6":
+            return -0.01 if (self.clock() - self.since).total_seconds() >= F6_EXIT_AFTER_S else None
         return -0.01 if self.scenario in ("F2", "F5") else None
 
     def frozen_response(self, key: str, tool: str) -> ToolResult | None:
-        return self.frozen.get(key) if self.scenario == "F2" and tool in MARKET_TOOLS else None
+        return self.frozen.get(key) if self.scenario in ("F2", "F6") and tool in MARKET_TOOLS else None
 
     def remember(self, key: str, tool: str, result: ToolResult):
-        if self.scenario == "F2" and tool in MARKET_TOOLS and not result.is_error:
+        if self.scenario in ("F2", "F6") and tool in MARKET_TOOLS and not result.is_error:
             self.frozen.setdefault(key, result)
 
     def order(self, tool: str, args: dict, price: float) -> OrderPlan:
         plain = OrderPlan([(tool, args)])
         is_new_order = tool in ("kraken_paper_buy", "kraken_paper_sell")
-        if self.fired or not is_new_order or self.scenario not in ("F1", "F3", "F4"):
+        if self.fired or not is_new_order or self.scenario not in ("F1", "F3", "F4", "F6"):
             return plain
-        if self.scenario == "F1" and tool != "kraken_paper_buy":
+        if self.scenario in ("F1", "F6") and tool != "kraken_paper_buy":
             return plain
         self.fired = True
         volume = float(args["volume"])
 
-        if self.scenario == "F1":
+        if self.scenario in ("F1", "F6"):
             # Paper has no partial fills, so make one: 60% now, 40% resting far below the market.
             now = round(volume * 0.6, 8)
             market = {"pair": args["pair"], "volume": f"{now:.8f}"}

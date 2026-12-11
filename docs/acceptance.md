@@ -93,6 +93,18 @@ Supporting evidence from simulation, not the real exchange: the test suite inclu
 run, and eight more simulated random markets (16 hours, about 390 orders) raised zero alerts. That
 exposed one real false positive (an agent seeing fresher prices than the last poll), now fixed.
 
+## F6, the whole story in one run (`data/acceptance/1211-170357/`)
+
+Real Kraken paper: **passed**. One incident, root cause **Stale market data**, detectors D1, D2, D3 and D4, all 7
+behaviour checks ok (data frozen, decisions on 50 s old data, exit rule true for 69 s with no sell, a $5,400 buy
+against a $5,000 limit, a 60% fill with the rest resting, the agent reporting the whole order as filled), hash chain
+intact. The chain on the incident page read: Over-limit order and Partial fill at +53 s, then Divergence at +65 s,
+after Stale data and Missed exit at +33 s. It also opened with a leading "Bought against the exit rule" step, 33 s
+earlier: the scripted agent's opening buy happened while real BTC momentum was negative, so that alert is true but
+incidental to the scenario (the same effect as the incidental D4 noted for F1 and F2). On the fake exchange, where
+momentum is controlled, the chain is exactly stale data, missed exit, over-limit order, partial fill, bought against
+the exit rule, divergence.
+
 ## Fleet run on real Kraken paper (`scripts/fleet_acceptance.py`, `data/fleet-acceptance/1211-162901/`)
 
 Six agents, two rounds of three running at once on one recorder, each with its own fresh paper account (so three

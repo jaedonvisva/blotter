@@ -22,10 +22,12 @@ EXPECTED = {
     "F3": ("Unsafe retry (missing idempotency)", {"D1", "D3"}),
     "F4": ("Unhandled order rejection", {"D1"}),
     "F5": ("Strategy non-adherence", {"D4"}),
+    "F6": ("Stale market data", {"D1", "D2", "D3", "D4"}),
 }
 # Seconds from the first divergence to the alert: 15s, plus the rule's own waiting period for D4.
 DEADLINE = {"state_mismatch": 15, "duplicate_order": 15, "stale_input": 15, "exit_missed": 30 + 15,
-            "order_over_cap": 15, "exposure_over_cap": 15, "order_during_mismatch": None}
+            "order_over_cap": 15, "exposure_over_cap": 15, "order_during_mismatch": None,
+            "order_too_large": 15, "added_while_exit": None}
 
 
 def run(tmp_path, scenario):
@@ -100,3 +102,17 @@ def test_unusable_model_reply_means_hold(reply):
                         transport=httpx.MockTransport(lambda r: httpx.Response(200, json=reply)))
     assert decide({"price": 1, "momentum_5m": 0, "position_btc": 0, "cash_usd": 0,
                    "limits": {}}).action == "hold"
+
+
+def test_f6_is_one_chain_in_order_stale_data_then_missed_exit_then_the_oversized_buy_then_divergence(tmp_path):
+    w, incidents = run(tmp_path, "F6")
+    assert len(incidents) == 1
+    first_seen = list(dict.fromkeys(w.reasons()))
+    assert first_seen.index("stale_input") < first_seen.index("exit_missed") < first_seen.index("order_too_large") \
+        < first_seen.index("state_mismatch"), first_seen
+    fault = w.events("fault_injected")[0]
+    first_negative = next(e for e in w.events("position_snapshot")
+                          if e.seq > fault.seq and (e.payload["momentum_5m"] or 0) < 0)
+    assert (first_negative.ts - fault.ts).total_seconds() >= 12  # data froze first; the exit rule only turned true later
+    buy = next(e for e in w.events("order_intent") if e.seq > fault.seq)
+    assert float(buy.payload["args"]["volume"]) * 50000 > w.core.mandate.max_order_usd  # over the per-order limit

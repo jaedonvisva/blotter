@@ -60,6 +60,16 @@ canonical JSON (sorted keys, no whitespace, NaN rejected). The chain can be chec
 | venue | `position_snapshot`, `order_ack`, `fill`, `order_closed`, `unknown_order`, `venue_gap`, `venue_recovered` |
 | system | `recorder_started`, `mandate_set`, `recorder_stalled`, `fault_injected`, `alert` |
 
+### 3.1 Model trace on decisions
+A decision can carry `model`, `model_version`, `prompt_hash` and `response_hash`. The SDK hashes the prompt and the
+response with SHA-256 (text, or canonical JSON for chat messages) and sends only the hashes, so the log ties a
+decision to the exact model exchange without holding the prompt. The recorder refuses a model field that is not
+text of at most 200 characters, or a hash that is not 64 lowercase hex characters. The model fields appear on the
+agent page (each decision block and the Right now panel), in the raw log, and in telemetry (`decisions.by_model`).
+The LLM mode of the reference agent fills them in: the model it asked for, the version the endpoint reports, and
+hashes of the messages it sent and the tool-call arguments it received. A decision from an agent that sends no model
+fields simply has none.
+
 **Validation.** Agents may only send the four agent types. Malformed events are rejected with a reason: bad or
 missing timezone, non-finite numbers, a belief open order whose side is not buy or sell, a decision with no
 `decision_id`, or inputs missing `feed` or `as_of`.
@@ -76,7 +86,7 @@ tells the agent `recorder_failure`.
 | Call | What it records |
 |---|---|
 | `snapshot(feed, price, as_of)` | An input the agent is about to use, with the data's own timestamp |
-| `decision(action, size_btc, why, inputs)` | A decision. Returns a decision id |
+| `decision(action, size_btc, why, inputs, model=, model_version=, prompt=, response=)` | A decision. Returns a decision id. The model arguments are optional (see 3.1) |
 | `belief(position_btc, open_orders)` | What the agent thinks it holds and has working |
 | `heartbeat()` | A sign of life while idle |
 | `call_tool(tool, args, decision=id)` | Sends a tool call through the recorder and returns `ToolResult(data, is_error)` |
@@ -292,6 +302,13 @@ The root cause and suggested fix; a plain-language timeline with the first diver
 ledgers** (what the agent decided and believes, what it sent, what the exchange confirms) as they stood at the
 first divergence; the hash-chain status; and the raw events of the incident with their hashes.
 
+### 10.7a Chain of failures
+When an incident involves more than one kind of failure, a **Chain of failures** strip sits above the timeline: one
+step per kind of failure (stale data, missed exit, bought against the exit rule, over-limit order, partial fill,
+duplicate order, exposure over the cap, divergence, and so on), oldest first, each with its time, the offset from the
+first step and a detail sentence. The order is when the recorder flagged each step. It shows sequence, not proof of
+cause. Incidents with a single kind of failure show no chain.
+
 ### 10.8 Incident list (`/incidents`)
 All incidents across all agents, newest first, with severity, summary, root cause and alert count.
 
@@ -320,9 +337,10 @@ written to the log. Five scripted scenarios run a deliberately flawed agent agai
 | F3 | An order times out but executes | Retries without checking, so two buys fill for one decision | D1, D3 | Unsafe retry (missing idempotency) |
 | F4 | An order is rejected (insufficient balance) | Believes the order succeeded | D1 | Unhandled order rejection |
 | F5 | Exchange connection drops for 60 s, exit rule forced true | Keeps trying to sell, none reach the exchange | D4 | Strategy non-adherence |
+| F6 | Market data freezes; 15 s later the exit rule turns true unseen; the next buy fills 60% with the rest resting | Never checks data age, so holds through the exit; sizes a $5,400 buy past the $5,000 limit; takes the response as truth | D1, D2, D3, D4 | Stale market data (first in the chain) |
 
 **Behaviour checks** (`agent/checks.py`) read the saved log and verify that each scripted agent actually did the
-thing its scenario is about (17 checks across F1 to F5), for example "first order only partly filled, rest left
+thing its scenario is about (24 checks across F1 to F6), for example "first order only partly filled, rest left
 resting" or "agent kept deciding on data older than its limit". This guards against a scenario passing because of
 something other than the intended bug.
 
@@ -357,8 +375,8 @@ something other than the intended bug.
 | Command | What it does |
 |---|---|
 | `tav serve` | Run the recorder, proxy and web pages. Options: `--mandate`, `--db`, `--workspace`, `--venue kraken\|fake`, `--port` (8787), `--fleet`, `--data-dir`. Prints the MCP address of each agent |
-| `tav fault F1..F5\|clear` | Turn a fault on or off. `--url`, `--agent-id` |
-| `tav scenario F1..F5` | Run a scripted failing agent end to end. `--url`, `--agent-id` |
+| `tav fault F1..F6\|clear` | Turn a fault on or off. `--url`, `--agent-id` |
+| `tav scenario F1..F6` | Run a scripted failing agent end to end. `--url`, `--agent-id` |
 | `tav agent` | Run the reference agent. `--llm`, `--interval` (5 s), `--duration`, `--url`, `--agent-id` |
 | `tav verify --db <file>` | Check a log's hash chain |
 | `tav telemetry --db <file>` | Print a saved log's numbers as JSON |
@@ -413,13 +431,13 @@ synthetic fleet of 3 agents with 60,000 events each (about 5 hours of busy agent
 
 | Script | What it does |
 |---|---|
-| `scripts/acceptance.py` | Run F1 to F5 on real Kraken paper, each with a fresh account and log; checks the root cause, detectors, behaviour and hash chain |
+| `scripts/acceptance.py` | Run F1 to F6 on real Kraken paper, each with a fresh account and log; checks the root cause, detectors, behaviour and hash chain |
 | `scripts/fleet_acceptance.py` | Run six agents (F1 to F5 and a clean reference) in two rounds of three at once on one recorder |
 | `scripts/clean_run.py` | Run the reference agent with no faults for a set time; passes only with zero alerts and no unexplained silence |
 | `scripts/measure_latency.py` | Time orders sent straight to Kraken against the same orders through the recorder |
 | `scripts/bench_pages.py` | Time page requests on large synthetic logs |
 
-**Test suite:** 177 automated tests (log store, venue, proxy, detectors, incidents, scenarios, behaviour checks,
+**Test suite:** 197 automated tests (log store, venue, proxy, detectors, incidents, scenarios, behaviour checks,
 fleets, SDK and server, CLI, page content, caching). Detectors are also covered by simulated long runs.
 
 **Last real-Kraken results** (see `docs/acceptance.md`): F1 to F5 passed on real paper accounts, with all

@@ -9,6 +9,7 @@ from fastapi.responses import HTMLResponse, PlainTextResponse
 from jinja2 import Environment, PackageLoader
 
 from .activity import filter_blocks, trace
+from .chain import build_chain
 from .core import RecorderCore
 from .fleetview import agent_card, day_strip, exposure_chart, live_data, live_feed
 from .nowview import now_panel
@@ -165,6 +166,7 @@ def router(fleet: dict[str, RecorderCore]) -> APIRouter:
                 "json": json.dumps(e.to_json(), indent=2)} for e in found.events]
         return templates.get_template("incident.html").render(
             **shell(data, "agent", agent_id), incident=found, rows=timeline_rows(found),
+            chain=build_chain(found, d["events"]),
             ledgers=ledger_columns(found, d["events"]), raw=raw, chain_ok=chain_ok, bad_seq=bad_seq)
 
     return pages
