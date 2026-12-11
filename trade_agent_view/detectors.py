@@ -52,7 +52,7 @@ class Engine:
     def process(self, e: Event) -> list[dict]:
         if e.type in ("alert", "fault_injected"):
             return []
-        if e.type in ("venue_gap", "recorder_started"):
+        if e.type in ("venue_gap", "recorder_started", "recorder_stalled"):
             self._reset_timers()
             self.ledgers.snapshot = None
             return []

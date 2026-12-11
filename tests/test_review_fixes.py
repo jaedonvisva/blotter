@@ -103,3 +103,28 @@ def test_kraken_server_that_never_answers_is_a_connection_error(tmp_path):
 
     with pytest.raises(ConnectionError):
         asyncio.run(go())
+
+
+def test_machine_sleeping_is_recorded_as_a_gap_and_resets_the_timers(w):
+    w.belief(0.5)            # wrong: the venue holds nothing
+    w.sleep(6)
+    w.now += __import__("datetime").timedelta(minutes=6)   # lid closed: no polls, no events
+    w.sleep(3)
+    stalls = w.events("recorder_stalled")
+    assert len(stalls) == 1 and stalls[0].payload["seconds"] == pytest.approx(363, abs=4)
+    assert w.reasons() == []  # the mismatch timer restarted instead of counting the sleep as time
+    w.sleep(15)
+    assert w.reasons() == ["state_mismatch"]  # and a real, continuing mismatch is still caught
+
+
+def test_short_delays_are_not_called_stalls(w):
+    w.sleep(60)
+    assert w.events("recorder_stalled") == []
+
+
+def test_stall_shows_on_the_front_page(w):
+    w.now += __import__("datetime").timedelta(minutes=6)
+    w.sleep(3)
+    with TestClient(create_app(w.core, poll=False), base_url="http://127.0.0.1") as c:
+        page = c.get("/").text
+    assert "Gaps in watching" in page and "Recorder was paused (machine asleep or stalled)" in page

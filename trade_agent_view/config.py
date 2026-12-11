@@ -54,6 +54,7 @@ class Settings:
     exit_add_delay_s: float = 5
     incident_window_s: float = 600
     unverified_s: float = 30
+    stall_s: float = 15  # longer than this between polls means the machine slept or the recorder stalled
 
 
 def load_mandate(path: str | Path) -> Mandate:

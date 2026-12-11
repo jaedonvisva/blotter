@@ -7,7 +7,8 @@ from .ledgers import Ledgers
 
 KIND = {"decision": "Decision", "belief": "Agent belief", "order_intent": "Intent", "order_ack": "Venue",
         "fill": "Venue", "order_closed": "Venue", "unknown_order": "Venue", "position_snapshot": "Venue",
-        "venue_gap": "Recorder", "venue_recovered": "Recorder", "recorder_started": "Recorder"}
+        "venue_gap": "Recorder", "venue_recovered": "Recorder", "recorder_started": "Recorder",
+        "recorder_stalled": "Recorder"}
 
 
 def usd(amount: float) -> str:
@@ -72,7 +73,8 @@ class Describer:
         if e.type == "unknown_order":
             return f"Order {p['order_id']} appeared that the recorder never saw"
         return {"venue_gap": "Lost contact with the exchange", "venue_recovered": "Exchange contact restored",
-                "recorder_started": "Recorder started"}.get(e.type, e.type)
+                "recorder_started": "Recorder started",
+                "recorder_stalled": "Recorder paused (machine asleep or stalled)"}.get(e.type, e.type)
 
 
 def timeline_rows(incident: Incident) -> list[dict]:
@@ -133,6 +135,10 @@ def gaps(events: list[Event]) -> list[str]:
         elif e.type in ("venue_recovered", "recorder_started") and lost:
             out.append(f"Exchange unreachable from {lost:{clock}} to {e.ts:{clock}} ({lost:%b %d})")
             lost = None
+        if e.type == "recorder_stalled":
+            began, ended = parse_ts(e.payload["from"]), parse_ts(e.payload["to"])
+            out.append(f"Recorder was paused (machine asleep or stalled) from {began:{clock}} to {ended:{clock}} "
+                       f"({began:%b %d})")
         if e.type == "recorder_started" and e.payload.get("previous_event_ts"):
             before = parse_ts(e.payload["previous_event_ts"])
             out.append(f"Recorder was not running from {before:{clock}} to {e.ts:{clock}} ({before:%b %d})")

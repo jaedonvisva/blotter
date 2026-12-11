@@ -77,6 +77,7 @@ class RecorderCore:
         self.in_gap = False
         self.recording = True
         self.last_poll: datetime | None = None
+        self._last_tick: datetime | None = None
         self._market: tuple[datetime, float, list[dict]] | None = None  # when, price, candles
         self._chain: tuple[datetime, tuple[bool, int | None]] | None = None
 
@@ -161,6 +162,7 @@ class RecorderCore:
 
     async def poll_once(self) -> bool:
         """Slow market-data fetches happen before taking the lock, so an order never waits behind them."""
+        self._note_stall()
         market, error = None, None
         try:
             market = await self._fetch_market()
@@ -168,6 +170,14 @@ class RecorderCore:
             error = exc
         async with self.lock:
             return await self._poll(market, error)
+
+    def _note_stall(self):
+        """If the machine slept or the process froze, nothing was watching. Say so, and start fresh."""
+        now = self.clock()
+        last, self._last_tick = self._last_tick, now
+        if last is not None and (now - last).total_seconds() > self.settings.stall_s:
+            self._write("system", "recorder_stalled", {"from": last.isoformat(), "to": now.isoformat(),
+                                                       "seconds": (now - last).total_seconds()})
 
     async def _fetch_market(self) -> tuple[datetime, float, list[dict]]:
         ticker = await self._read("kraken_ticker", {"pairs": ["BTCUSD"]})
