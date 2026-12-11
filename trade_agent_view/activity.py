@@ -158,6 +158,22 @@ def trace(events: list[Event], max_age: float = 30, tail: int | None = None) -> 
     return _finish(blocks)
 
 
+def _steps(b: dict) -> list[dict]:
+    """A trade block as four plain steps. Quiet blocks (holds, reads) need none."""
+    if not b["has_order"]:
+        return []
+    texts = lambda kind: [l["text"] for l in b["lines"] if l["kind"] == kind]  # noqa: E731
+    sent, venue, beliefs = texts("Order"), texts("Venue"), texts("Belief")
+    diverged = any(l["kind"] == "Alert (D1)" for l in b["lines"])
+    decided = "No decision was logged for these orders" if b["title"] == NO_DECISION else \
+        b["title"] + (f": {b['why']}" if b["why"] else "")
+    return [{"label": "Decided", "text": decided, "bad": b["title"] == NO_DECISION},
+            {"label": "Sent", "text": "; ".join(sent), "bad": any("blocked" in t for t in sent)},
+            {"label": "Exchange", "text": "; ".join(venue) or "No reply recorded yet",
+             "bad": any("rejected" in t or "cancel" in t for t in venue)},
+            {"label": "Agent recorded", "text": beliefs[-1] if beliefs else "Nothing recorded yet", "bad": diverged}]
+
+
 def _finish(blocks: list[dict]) -> list[dict]:
     merged: list[dict] = []
     for b in blocks:
@@ -176,6 +192,7 @@ def _finish(blocks: list[dict]) -> list[dict]:
             "system" if b["tone"] == "system" else "hold" if b["title"] == "Hold" else "note"
         if b["title"] == NO_DECISION and not b["alerts"]:
             b["tone"] = "alert" if b["has_order"] else b["tone"]
+        b["steps"] = _steps(b)
     return merged
 
 

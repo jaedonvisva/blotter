@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}{{ card.id }} raw log{% endblock %}
+{% block body %}
+<section>
+  <a class="back" href="/agents/{{ card.id }}">← {{ card.id }}</a>
+  <div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap">
+    <span class="avatar" style="width:52px;height:52px;font-size:16px">{{ card.initials }}</span>
+    <h1>Raw log</h1>
+    <span class="muted">{{ event_total }} events, every one in the hash chain</span>
+  </div>
+</section>
+<section>
+  <div class="tools">
+    <div class="tabs">
+    {% for key, label in [("all", "Everything"), ("agent", "Agent"), ("proxy", "Orders and reads"), ("venue", "Exchange"), ("system", "Recorder"), ("alert", "Alerts")] %}
+      <a href="/agents/{{ card.id }}/raw?source={{ key }}" {% if source == key %}class="here"{% endif %}>{{ label }}</a>
+    {% endfor %}
+    </div>
+    <a class="chip plain" href="/agents/{{ card.id }}/raw.jsonl" download="{{ card.id }}.jsonl">Download all as JSON lines</a>
+  </div>
+  <div class="tile flush" style="margin-top:12px">
+    <table class="rawlog">
+      <thead><tr><th>Event</th><th>Time</th><th>From</th><th>Type</th><th>What it says</th></tr></thead>
+      <tbody>
+      {% for r in rows %}
+        <tr class="{{ 'alert' if r.alert }}">
+          <td class="seq">#{{ r.seq }}</td><td class="mono">{{ r.time }}</td>
+          <td><span class="src {{ r.source }}">{{ r.source }}</span></td><td class="mono">{{ r.type }}</td>
+          <td><details><summary>{{ r.text }}</summary><pre>{{ r.json }}</pre><div class="muted mono">hash {{ r.hash }}</div></details></td>
+        </tr>
+      {% else %}
+        <tr><td colspan="5" class="muted" style="padding:20px">No events match.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="muted">Showing {{ shown }} newest first.
+    {% if older %}<a href="/agents/{{ card.id }}/raw?source={{ source }}&before={{ older }}&limit={{ limit }}">Older events</a>{% endif %}</p>
+</section>
+{% endblock %}

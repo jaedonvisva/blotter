@@ -9,6 +9,7 @@
     <span class="tag {{ card.state }}">{{ {"ok":"Healthy","alerting":"Alerting","waiting":"Waiting","silent":"Silent","down":"Down"}[card.state] }}</span>
     {% if card.fault %}<span class="tag high">Fault injection active: {{ card.fault }}</span>{% endif %}
     {% if card.problem %}<span class="problem">{{ card.problem }}</span>{% endif %}
+    <div class="tabs" style="margin-left:auto"><a class="here" href="/agents/{{ card.id }}">Overview</a><a href="/agents/{{ card.id }}/raw">Raw log</a></div>
   </div>
 <div class="stats" style="margin-top:20px">
   <div class="tile"><b>${{ "{:,.0f}".format(card.position_usd) }}</b><span>position, of ${{ "{:,.0f}".format(card.exposure_cap) }} allowed</span></div>
@@ -16,6 +17,21 @@
   <div class="tile {% if card.alerts %}bad{% endif %}"><b>{{ card.alerts }}</b><span>alerts in {{ card.incidents }} incident{{ "s" if card.incidents != 1 }}</span></div>
   <div class="tile"><b>{{ card.last_seen or "–" }}</b><span>last word from the agent (UTC)</span></div>
 </div>
+</section>
+<section class="now {{ now.tone }}" data-region="now">
+  <h2>Right now</h2>
+  <p class="headline">{{ now.headline }}</p>
+  {% if now.agent and now.exchange %}
+  <div class="versus">
+    <div class="tile"><span class="who">Agent says</span><b>{{ now.agent.position }}</b><span>{{ now.agent.orders }}</span></div>
+    <div class="verdict {{ 'ok' if now.match else 'bad' }}">{{ "Matches" if now.match else "Doesn't match" }}</div>
+    <div class="tile"><span class="who">Exchange says</span><b>{{ now.exchange.position }}</b><span>{{ now.exchange.orders }}</span></div>
+    {% if now.last_decision %}
+    <div class="tile last"><span class="who">Last decision, {{ now.last_decision.ago }}</span><b>{{ now.last_decision.title }}</b>
+      <span>{{ now.last_decision.why or "no reason given" }}{% if now.last_decision.data_age is not none %} · data {{ now.last_decision.data_age|round|int }}s old{% if now.last_decision.stale %}, stale{% endif %}{% endif %}</span></div>
+    {% endif %}
+  </div>
+  {% endif %}
 </section>
 {% include "_live.html" %}
 {% set extra = "show=" ~ show ~ ("&q=" ~ q|urlencode if q else "") %}
@@ -56,7 +72,13 @@
           </span>
         </header>
         {% if b.why %}<div class="why">{{ b.why }}</div>{% endif %}
+        {% if b.steps %}
+        <ol class="flow">
+          {% for st in b.steps %}<li class="{{ 'bad' if st.bad }}"><span class="who">{{ st.label }}</span><span>{{ st.text }}</span></li>{% endfor %}
+        </ol>
+        {% endif %}
         {% if b.lines %}
+        <details class="detail"{% if not b.steps %} open{% endif %}><summary>{{ b.lines|length }} step{{ "s" if b.lines|length != 1 }} in detail</summary>
         <div class="lines">
           {% for l in b.lines %}
           <div class="line {{ l.source }}"><span class="t">{{ l.time }}</span><span class="k">{{ l.kind }}</span>
@@ -64,6 +86,7 @@
             <span class="n">{{ l.note }}</span></div>
           {% endfor %}
         </div>
+        </details>
         {% endif %}
         <div class="refs">events #{{ b.first_seq }}{% if b.last_seq != b.first_seq %}–#{{ b.last_seq }}{% endif %}</div>
       </article>

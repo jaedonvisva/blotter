@@ -5,18 +5,20 @@ import json
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse
 from jinja2 import Environment, PackageLoader
 
 from .activity import filter_blocks, trace
 from .core import RecorderCore
 from .fleetview import agent_card, day_strip, exposure_chart, live_data, live_feed
-from .present import gaps, ledger_columns, timeline_rows
+from .nowview import now_panel
+from .present import Describer, gaps, ledger_columns, timeline_rows
 
 templates = Environment(loader=PackageLoader("trade_agent_view"), autoescape=True)
 Day = Annotated[str | None, Query(pattern=r"^\d{4}-\d{2}-\d{2}$")]
 SHOW = Literal["all", "trades", "holds", "alerts"]
 SCOPE = Literal["recent", "all"]
+RAW_SOURCE = Literal["all", "agent", "proxy", "venue", "system", "alert"]
 BLOCK_LIMIT = 150
 RECENT_EVENTS = 6000  # how far back the log view reads unless asked for all history
 
@@ -91,7 +93,8 @@ def router(fleet: dict[str, RecorderCore]) -> APIRouter:
                                show, q)[::-1]
         m = core.mandate
         return templates.get_template("agent.html").render(
-            **shell(data, "agent", agent_id), card=d["card"], days=days, day=selected, live=live(data, agent_id),
+            **shell(data, "agent", agent_id), card=d["card"], now=now_panel(events, m, core.clock(), d["card"]),
+            days=days, day=selected, live=live(data, agent_id),
             chart=exposure_chart({agent_id: events}, {agent_id: m.max_exposure_usd}, selected),
             blocks=blocks[:BLOCK_LIMIT], matched=len(blocks), show=show, q=q, scope=scope, recent=recent,
             recent_events=RECENT_EVENTS, poll_ms=15000 if scope == "all" else 1500,
@@ -100,6 +103,53 @@ def router(fleet: dict[str, RecorderCore]) -> APIRouter:
                      "instruments": ", ".join(m.instruments),
                      "exits": [f"{r.signal} {r.condition} \u2192 {r.action}" for r in m.exit_rules]},
             gaps=gaps(events)[-5:][::-1])
+
+    def summary(d: Describer, e) -> str:
+        """One line for the raw log, covering the types the activity views leave out."""
+        p = e.payload
+        if e.type == "tool_call":
+            return p["tool"].replace("kraken_", "") + ("" if p.get("forwarded", True) else " (blocked)")
+        if e.type == "market_snapshot":
+            return f"{p['feed']} price ${p['price']:,.0f}"
+        if e.type == "fault_injected":
+            return f"{p['scenario']} injected"
+        if e.type in ("mandate_set", "heartbeat"):
+            return e.type.replace("_", " ")
+        return d.text(e)
+
+    @pages.get("/agents/{agent_id}/raw", response_class=HTMLResponse)
+    def raw(agent_id: str, source: RAW_SOURCE = "all", before: Annotated[int | None, Query(ge=1)] = None,
+            limit: Annotated[int, Query(ge=1, le=500)] = 200):
+        data = load()
+        if agent_id not in data:
+            raise HTTPException(404, "no such agent")
+        d = data[agent_id]
+        events = d["events"]
+        wanted = [e for e in events if (before is None or e.seq < before)
+                  and (source == "all" or (e.type == "alert" if source == "alert" else e.source == source))]
+        page = wanted[-limit:][::-1]
+        describer = Describer(events)
+        rows = []
+        price_at = {}  # the price each event was read at, so dollar amounts are right even for old rows
+        for e in events:
+            if e.type == "position_snapshot":
+                describer.price = e.payload["price"]
+            price_at[e.seq] = describer.price
+        for e in page:
+            describer.price = price_at[e.seq]
+            rows.append({"seq": e.seq, "time": e.ts.strftime("%H:%M:%S"), "source": e.source, "type": e.type,
+                         "text": summary(describer, e), "alert": e.type == "alert", "hash": e.hash[:12],
+                         "json": json.dumps(e.to_json(), indent=2)})
+        older = page[-1].seq if len(wanted) > len(page) else None
+        return templates.get_template("raw.html").render(
+            **shell(data, "agent", agent_id), card=d["card"], rows=rows, source=source, older=older, limit=limit,
+            event_total=len(events), shown=len(rows))
+
+    @pages.get("/agents/{agent_id}/raw.jsonl", response_class=PlainTextResponse)
+    def raw_download(agent_id: str):
+        if agent_id not in fleet:
+            raise HTTPException(404, "no such agent")
+        return "\n".join(json.dumps(e.to_json(), sort_keys=True) for e in fleet[agent_id].events()) + "\n"
 
     @pages.get("/agents/{agent_id}/incidents/{incident_id}", response_class=HTMLResponse)
     def incident(agent_id: str, incident_id: int):

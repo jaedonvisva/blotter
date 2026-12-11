@@ -212,3 +212,39 @@ def test_log_search_covers_recent_events_by_default_and_all_history_on_request(f
     assert "all history" in everything.lower()
     assert bad.status_code == 422
     assert 'data-poll="15000"' in html_all and 'data-poll="1500"' in html_recent
+
+
+def test_agent_page_opens_with_a_plain_verdict_and_a_flow_for_each_trade(fleet, tmp_path):
+    a, _ = fleet
+    with web(a) as c:
+        play(c, a, tmp_path, "F1")
+        html = c.get("/agents/alpha").text
+    page = text(html)
+    assert 'data-region="now"' in html and "Right now" in page
+    assert "Agent says" in page and "Exchange says" in page and 'verdict bad' in html
+    assert "Decided" in page and "Agent recorded" in page and "60% filled" in page
+    assert "<details" in html and "Raw log" in page and "/agents/alpha/raw" in html
+
+
+def test_raw_log_lists_every_event_newest_first_with_filters_and_download(fleet, tmp_path):
+    a, _ = fleet
+    with web(a) as c:
+        play(c, a, tmp_path, "F1")
+        every = c.get("/agents/alpha/raw")
+        agent_only = text(c.get("/agents/alpha/raw?source=agent").text)
+        alerts = text(c.get("/agents/alpha/raw?source=alert").text)
+        older = c.get("/agents/alpha/raw?before=30&limit=10")
+        bad = c.get("/agents/alpha/raw?source=nope")
+        dl = c.get("/agents/alpha/raw.jsonl")
+        missing = c.get("/agents/nobody/raw")
+    total = len(a.events())
+    page = every.text
+    assert every.status_code == 200 and f"#{total}" in text(page)
+    assert page.index(f"#{total}<") < page.index("#1<")
+    assert "order_intent" in page and "&#34;payload&#34;" in page  # an expandable JSON view per event
+    assert "decision" in agent_only and "order_ack" not in agent_only
+    assert "state_mismatch" in alerts and "order_ack" not in alerts
+    assert "#29<" in older.text and "#31<" not in older.text and older.text.count("<tr") <= 12
+    assert bad.status_code == 422 and missing.status_code == 404
+    lines = dl.text.strip().splitlines()
+    assert len(lines) == total and '"seq":1' in lines[0].replace(" ", "")

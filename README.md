@@ -47,6 +47,11 @@ Pages update themselves: no reloads, just the parts that changed slide or flash 
 time (1 to 15 minutes) with a line per agent, order dots and alert pulses, beside a feed of what just happened; a
 header light turns red if the recorder stops answering.
 
+Each agent's page opens with **Right now**: one sentence on what is going on, what the agent says it holds beside what the
+exchange says, and whether they match. Every trade below it reads as four steps (decided, sent, exchange, agent
+recorded) with the step-by-step detail behind a toggle. The **Raw log** tab lists every event with its JSON and hash,
+filterable by source, and downloads as JSON lines.
+
 The overview shows every agent as a card (state, position against its cap, latest activity as dots), a day
 strip and a chart of position value against the exposure cap, what needs attention, and who has stopped reporting.
 Click an agent for its **log**: one block per decision, with what the agent read before it, what it sent, how the
