@@ -33,22 +33,19 @@ class Engine:
     def __init__(self, mandate: Mandate, settings: Settings):
         self.mandate, self.settings = mandate, settings
         self.ledgers = Ledgers()
+        # "Already alerted" flags. They survive gaps so a restart never repeats an alert.
+        self.mismatch_alerted = self.during_alerted = False
+        self.missed_alerted = self.added_alerted = False
+        self.over_cap = self.stale_active = self.quiet_alerted = False
         self._reset_timers()
-        self.stale_active = False
 
     def _reset_timers(self):
         """Forget anything that needs continuous observation: used after a gap in watching."""
         self.mismatch_since = None  # (datetime, event_id)
-        self.mismatch_alerted = False
-        self.during_alerted = False
         self.exit_since = None  # when the exit rule became true
         self.held_since = None  # when it became true while holding a position
         self.sold = False
-        self.missed_alerted = False
-        self.added_alerted = False
-        self.over_cap = False
         self.last_agent = None  # (datetime, event_id, price)
-        self.quiet_alerted = False
 
     def process(self, e: Event) -> list[dict]:
         if e.type in ("alert", "fault_injected"):
@@ -130,7 +127,7 @@ class Engine:
         args = e.payload["args"]
         volume = _number(args.get("volume"))
 
-        if self.mismatch_alerted and not self.during_alerted:
+        if self.mismatch_alerted and self.mismatch_since and not self.during_alerted:
             self.during_alerted = True
             self._alert(out, "D1", "order_during_mismatch", e,
                         "New order sized while divergence is unresolved",
