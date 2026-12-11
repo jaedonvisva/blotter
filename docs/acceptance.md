@@ -93,6 +93,15 @@ Supporting evidence from simulation, not the real exchange: the test suite inclu
 run, and eight more simulated random markets (16 hours, about 390 orders) raised zero alerts. That
 exposed one real false positive (an agent seeing fresher prices than the last poll), now fixed.
 
+## Fleet run on real Kraken paper (`scripts/fleet_acceptance.py`, `data/fleet-acceptance/1211-162901/`)
+
+Six agents, two rounds of three running at once on one recorder, each with its own fresh paper account (so three
+`kraken-mcp` processes at a time). **6/6 behaved as expected**: F1 to F5 each produced their expected root cause and
+detectors with every behaviour check ok, the unfaulted reference agent (2 orders) raised no alerts, all six hash
+chains are intact, no log held another agent's events, and no venue gaps were recorded. Order latency through the
+recorder was 22 to 44 ms; polls came every 3.5 to 3.7 seconds. Not covered: the recorder was only up for about a
+minute per round, the market was quiet, and the reference agent never saw an exit condition.
+
 ## Not verified
 
 - The LLM mode of the reference agent has only been tested against a mocked model. No model key was used.
@@ -106,4 +115,7 @@ exposed one real false positive (an agent seeing fresher prices than the last po
 - If the recorder crashes between writing an event and its alert, that alert is not raised again on restart.
 - An order whose call to the exchange times out is later reported as "never seen by the recorder".
 - Deliberately splitting one decision into two equal orders reads as a duplicate.
-- Incident pages re-read the whole log on each request, which will slow down after days of running.
+- Pages now read only new events and bound the work they do, but the telemetry API and each page's first load still
+  read a whole log. On a synthetic 3 agents x 60,000 events (about 5 hours of busy agents each) a page request costs
+  0.1 to 0.2 seconds (it was 2.6 to 2.9). Re-run `scripts/bench_pages.py` to see it on your machine. The log view
+  covers the last 6,000 events unless "Search all history" is chosen.

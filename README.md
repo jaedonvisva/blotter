@@ -156,3 +156,6 @@ tav telemetry --db data/events.db        # orders, latency, alerts and polling f
 ```
 
 Design: [docs/superpowers/specs](docs/superpowers/specs). Results: [docs/acceptance.md](docs/acceptance.md).
+
+To check several agents at once on real Kraken paper: `.venv/bin/python scripts/fleet_acceptance.py`. To see how pages
+hold up on big logs: `.venv/bin/python scripts/bench_pages.py 60000 3`.
