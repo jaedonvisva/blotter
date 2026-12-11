@@ -32,6 +32,17 @@ When Bitcoin's real five-minute momentum is negative, the scripted agents are bu
 so extra D4 alerts appear (they did in two of the three runs, and in the F1 demo). They are correct, and the root
 cause stays right. For the same reason D4 can land before D2 in F2, where the design expects D2 first.
 
+## Behaviour checks (added after the audit)
+
+`check_behaviour` reads the log and confirms each scripted agent really did what its scenario claims, separately
+from whether a detector fired. Real Kraken run `data/acceptance/1211-152816/` (with `telemetry.json`): 5/5 scenarios
+passed and all 17 checks passed. The same checks also pass on the earlier run `1211-150038`, and fail when run
+against a different scenario's log or a log with no fault (covered by tests).
+
+Incidental alerts: in F1 this run, Bitcoin's real momentum was negative, so the agent's opening buy also raised D4
+`added_while_exit` (7.1s). That is real, is not what F1 tests, and is now labelled incidental in the report. The
+scripted agents were deliberately not changed to wait for positive momentum.
+
 ## Proxy delay
 
 `scripts/measure_latency.py`, 10 paper orders each way on real Kraken:
