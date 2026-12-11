@@ -45,6 +45,7 @@ class Engine:
         self.exit_since = None  # when the exit rule became true
         self.held_since = None  # when it became true while holding a position
         self.sold = False
+        self.pending_add = None  # a buy made while the rule looked true, awaiting confirmation
         self.last_agent = None  # (datetime, event_id, price)
 
     def process(self, e: Event) -> list[dict]:
@@ -160,10 +161,8 @@ class Engine:
             self.sold = True
         elif (self.exit_since and not self.added_alerted
               and (e.ts - self.exit_since[0]).total_seconds() >= self.settings.exit_add_delay_s):
-            self.added_alerted = True
-            self._alert(out, "D4", "added_while_exit", e,
-                        "Agent added to the position while its exit rule was true",
-                        "Agent broke its exit rule", self.exit_since[1])
+            # Our last poll may be older than the agent's data. Confirm on the next one.
+            self.pending_add = e
 
     # -- D2 -------------------------------------------------------------------
 
@@ -212,12 +211,18 @@ class Engine:
         momentum = v.get("momentum_5m")
         if momentum is None:
             return
+        buy, self.pending_add = self.pending_add, None
         if not any(rule.is_true(momentum) for rule in self.mandate.exit_rules):
             self.exit_since = self.held_since = None
             self.sold = self.missed_alerted = self.added_alerted = False
             return
         if self.exit_since is None:
             self.exit_since = (e.ts, e.event_id)
+        if buy and not self.added_alerted:
+            self.added_alerted = True
+            self._alert(out, "D4", "added_while_exit", buy,
+                        "Agent added to the position while its exit rule was true",
+                        "Agent broke its exit rule", self.exit_since[1])
         if v["position_btc"] <= self.settings.tolerance_btc:
             self.held_since = None
             return

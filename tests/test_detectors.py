@@ -219,9 +219,22 @@ def test_buying_while_exit_rule_true():
     log = Log()
     log.snap(0, momentum=-0.01)
     log.order(4, volume=0.01, did="d1")  # rule only just turned true: agent may not have seen it
+    log.snap(4, momentum=-0.01)
     assert log.reasons() == []
-    log.order(5, volume=0.02, did="d2")
+    buy = log.order(5, volume=0.02, did="d2")
+    log.snap(5, momentum=-0.01)
     assert log.reasons() == ["added_while_exit"]
+    assert buy.event_id in log.alerts[0]["linked_event_ids"]
+
+
+def test_buy_is_fine_if_the_rule_turned_false_before_the_next_look():
+    """The agent may see fresher prices than our last poll."""
+    log = Log()
+    log.snap(0, momentum=-0.01)
+    log.order(8, volume=0.02)
+    log.snap(8, momentum=0.01)
+    log.snap(11, momentum=-0.01)
+    assert log.reasons() == []
 
 
 def test_no_exit_needed_when_flat():
