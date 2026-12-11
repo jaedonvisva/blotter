@@ -60,7 +60,15 @@ finally:
             p.wait(15)
 
 alerts, line = summary()
-chain = SQLiteStore(db).verify()[0]
-passed = alerts == 0 and chain and ran >= seconds - 20
-print(f"F0 {'PASS' if passed else 'FAIL'}: ran {ran / 60:.0f} min, {line}, chain {'ok' if chain else 'BROKEN'} ({db})")
+store = SQLiteStore(db)
+chain = store.verify()[0]
+events = store.read()
+# The venue is polled every 3s, so a long silence in the log means the machine slept or the recorder stalled.
+silences = [(a.ts, b.ts) for a, b in zip(events, events[1:]) if (b.ts - a.ts).total_seconds() > 30]
+wall = (events[-1].ts - events[0].ts).total_seconds() if events else 0
+passed = alerts == 0 and chain and not silences and wall >= seconds - 20
+print(f"F0 {'PASS' if passed else 'FAIL'}: ran {wall / 60:.0f} min by the clock, {line}, "
+      f"chain {'ok' if chain else 'BROKEN'} ({db})")
+for a, b in silences:
+    print(f"  recording silent from {a:%H:%M:%S} to {b:%H:%M:%S} UTC: the machine probably slept")
 sys.exit(0 if passed else 1)
