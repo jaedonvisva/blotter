@@ -1,0 +1,12 @@
+agent_id: btc-momentum-01
+instruments: [BTC/USD]
+limits:
+  max_exposure_usd: 10000
+  max_order_usd: 5000
+data:
+  max_input_age_seconds: 30
+exit_rules:
+  - name: momentum_reversal
+    signal: momentum_5m   # computed by the recorder from venue market data
+    condition: "< 0"
+    action: flat
