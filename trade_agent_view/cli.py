@@ -50,6 +50,8 @@ def build_core(args):
     from .core import RecorderCore
     from .venue import FakeVenue, KrakenVenue
 
+    if not Path(args.mandate).exists():
+        raise SystemExit(f"no mandate file at {args.mandate}; pass --mandate (see examples/mandate.yaml)")
     if args.venue == "fake":
         venue = FakeVenue(clock=utcnow)
     else:

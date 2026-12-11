@@ -122,7 +122,7 @@ def create_app(core: RecorderCore, poll: bool = True) -> FastAPI:
         return {"fault": core.faults.scenario}
 
     @app.get("/api/status")
-    async def status():
+    def status():
         return core.status()
 
     app.include_router(web_router(core))

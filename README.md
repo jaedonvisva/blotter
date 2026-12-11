@@ -1,0 +1,119 @@
+# trade-agent-view
+
+A flight recorder for AI trading agents. It records what your agent **decided**, what it
+**sent**, and what the exchange **confirms**. When those disagree, it shows you the first
+point where they did, and why.
+
+**Paper trading only.** Kraken, BTC/USD spot, one agent at a time. It holds no API keys,
+never blocks a trade on your rules, and never recommends one.
+
+```
+your agent (any LLM) ──SDK / MCP──▶ recorder ──MCP──▶ kraken-mcp (paper)
+                                       │
+                         hash-chained SQLite log
+                         detectors → incidents → web pages
+```
+
+## Install
+
+Python 3.11+.
+
+```sh
+python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
+source .venv/bin/activate
+```
+
+For real Kraken paper trading you also need [kraken-cli](https://github.com/krakenfx/kraken-cli)
+(tested with 0.6.0). Put `kraken` and `kraken-mcp` on your `PATH`, or in `./.tools/`.
+Follow their instructions for verifying the download signature. No Kraken account is needed.
+
+## Try it in two minutes
+
+```sh
+tav serve                  # real Kraken paper (creates a $100,000 paper account named "tav")
+# or: tav serve --venue fake      no network, no kraken-cli
+```
+
+In a second terminal:
+
+```sh
+tav scenario F1            # an agent that treats a partial fill as a full one
+```
+
+Open <http://127.0.0.1:8787>. The incident shows the timeline, the three ledgers side by
+side at the first divergence, the root cause, and the raw events.
+
+## Watch your own agent
+
+See [examples/my_agent.py](examples/my_agent.py). The SDK has no LLM dependency.
+
+| Call | When |
+|---|---|
+| `rec.snapshot(feed, price, as_of)` | For each input you are about to use. Pass the `as_of` that came with the data. |
+| `rec.decision(action, size_btc, why, inputs)` | Before acting. Returns a decision id. |
+| `rec.call_tool(tool, args, decision=id)` | Instead of calling Kraken directly. |
+| `rec.belief(position_btc, open_orders)` | After every order, and regularly. **State divergence can't be detected without it.** |
+| `rec.heartbeat()` | When idle, so silence means something. |
+
+If the recorder is unreachable, logging calls queue to disk and resend later, and
+`call_tool` raises `RecorderUnavailable`: no order goes out unrecorded.
+
+An off-the-shelf MCP client can point at `http://127.0.0.1:8787/mcp` instead. Orders and
+exposure limits are still checked, but without `belief` and `decision` calls the
+divergence and stale-data detectors have nothing to compare, and the page says
+"agent state unverified".
+
+## The mandate
+
+What your agent is allowed to do: [examples/mandate.yaml](examples/mandate.yaml).
+Pass yours with `tav serve --mandate path.yaml`; `agent_id` must match the SDK's.
+
+## What it detects
+
+| | Fires when | Severity |
+|---|---|---|
+| D1 State divergence | The agent's belief differs from the exchange for over 10s, it orders while that is unresolved, it sends the same order twice, or an order appears that the recorder never saw | Critical |
+| D2 Stale input | A decision uses data older than the mandate allows, or the agent goes silent for 60s while price moves 0.5% | High |
+| D3 Exposure breach | An order or the current position exceeds the mandate limits | Critical |
+| D4 Exit-rule breach | The exit rule is true and the agent buys, or doesn't sell within 30s | High |
+
+## Scripted failures
+
+`tav scenario F1` … `F5`. Use a fresh paper account (`--workspace`) and log (`--db`) to see one cleanly.
+
+| | What goes wrong | Root cause reported |
+|---|---|---|
+| F1 | A 60% fill is reported to the agent as complete | Incorrect order-state reconciliation |
+| F2 | Market data freezes | Stale market data |
+| F3 | An order succeeds but times out; the agent retries | Unsafe retry (missing idempotency) |
+| F4 | A rejected order is reported as success | Unhandled order rejection |
+| F5 | The connection drops while the agent should exit | Strategy non-adherence |
+
+## Reference agent
+
+```sh
+tav agent                  # fixed momentum rules
+TAV_LLM_BASE_URL=... TAV_LLM_MODEL=... TAV_LLM_API_KEY=... tav agent --llm
+```
+
+`--llm` works with any OpenAI-compatible chat endpoint that supports tool calls.
+
+## Limits worth knowing
+
+- The hash chain makes edits **detectable**, not impossible: someone with access to the
+  database file could rewrite the whole chain.
+- The exchange is polled every 3s. While it can't be reached nothing is compared, and the
+  front page lists the gap.
+- Kraken paper has no partial fills, so F1 builds one from a market order and a resting limit.
+- F2 and F5 force the momentum signal negative so the exit rule is true on cue. The
+  snapshot records that it was overridden.
+
+## Development
+
+```sh
+pytest                                   # includes a simulated two-hour clean run
+python scripts/acceptance.py             # F1-F5 against real Kraken paper, ~5 minutes
+tav verify --db data/events.db           # check a log hasn't been altered
+```
+
+Design: [docs/superpowers/specs](docs/superpowers/specs). Results: [docs/acceptance.md](docs/acceptance.md).

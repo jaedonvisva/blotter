@@ -9,7 +9,7 @@ from jinja2 import Environment, PackageLoader
 
 from .core import RecorderCore
 from .incidents import build_incidents
-from .present import ledger_columns, timeline_rows
+from .present import gaps, ledger_columns, timeline_rows
 
 templates = Environment(loader=PackageLoader("trade_agent_view"), autoescape=True)
 
@@ -21,19 +21,20 @@ def router(core: RecorderCore) -> APIRouter:
         events = core.store.read()
         return events, build_incidents(events, core.mandate, core.settings)
 
+    # Plain `def`: these run in a worker thread, so reading a long log never stalls the poller.
     @pages.get("/", response_class=HTMLResponse)
-    async def index():
-        _, incidents = load()
+    def index():
+        events, incidents = load()
         return templates.get_template("index.html").render(
-            status=core.status(), incidents=list(reversed(incidents)))
+            status=core.status(), incidents=list(reversed(incidents)), gaps=gaps(events)[-10:][::-1])
 
     @pages.get("/incidents/{incident_id}", response_class=HTMLResponse)
-    async def incident(incident_id: int):
+    def incident(incident_id: int):
         events, incidents = load()
         found = next((i for i in incidents if i.id == incident_id), None)
         if not found:
             raise HTTPException(404, "no such incident")
-        chain_ok, bad_seq = core.store.verify()
+        chain_ok, bad_seq = core.chain_status()
         raw = [{"seq": e.seq, "type": e.type, "source": e.source, "hash": e.hash[:12],
                 "json": json.dumps(e.to_json(), indent=2)} for e in found.events]
         return templates.get_template("incident.html").render(

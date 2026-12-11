@@ -1,7 +1,7 @@
 """The three views of the log: what the agent decided and believes, what it sent, what the venue confirms."""
 from __future__ import annotations
 
-from .events import Event
+from .events import Event, parse_ts
 
 
 class Ledgers:
@@ -25,7 +25,7 @@ class Ledgers:
             self.decisions[e.decision_id] = e
         elif e.type == "belief":
             # A belief resent after an outage must not replace a newer one.
-            if self.belief is None or p["client_ts"] >= self.belief.payload["client_ts"]:
+            if self.belief is None or parse_ts(p["client_ts"]) >= parse_ts(self.belief.payload["client_ts"]):
                 self.belief = e
         elif e.type == "order_intent":
             self.intents[e.client_order_id] = e

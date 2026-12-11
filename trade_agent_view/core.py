@@ -45,6 +45,7 @@ def validate_agent_event(type: str, payload: dict) -> None:
         elif type == "decision":
             parse_ts(payload["client_ts"])
             payload["action"]
+            _finite(payload.get("size_btc", 0), "size_btc")
             for item in payload["inputs"]:
                 item["feed"]
                 parse_ts(item["as_of"])
@@ -76,6 +77,7 @@ class RecorderCore:
         self.in_gap = False
         self.recording = True
         self.last_poll: datetime | None = None
+        self._chain: tuple[datetime, tuple[bool, int | None]] | None = None
 
     @property
     def lock(self) -> asyncio.Lock:
@@ -170,7 +172,9 @@ class RecorderCore:
             ticker = await self._read("kraken_ticker", {"pairs": ["BTCUSD"]})
             candles = (await self._read("kraken_ohlc", {"pair": "BTCUSD", "interval": 1}))["candles"]
             price = float(next(v for v in ticker.values() if isinstance(v, dict))["last_price"])
-        except (ConnectionError, TimeoutError, KeyError, ValueError, StopIteration) as exc:
+            position = float(balances.get("BTC", {}).get("total", 0))
+            cash = float(balances.get("USD", {}).get("total", 0))
+        except Exception as exc:  # anything that stops us seeing the venue is a gap, and gaps get recorded
             if not self.in_gap:
                 self.in_gap = True
                 self._write("system", "venue_gap", {"error": str(exc)})
@@ -184,15 +188,15 @@ class RecorderCore:
                 self._unknown(o["order_id"], o["side"], o["volume"])
         still_open = {o["order_id"] for o in orders}
         for t in history["trades"]:
-            if t["id"] in self.seen_trades:
-                continue
             oid = t["order_id"]
-            if oid not in self.known_orders:
-                self._unknown(oid, t["side"], t["volume"])
+            if t["id"] not in self.seen_trades:
+                if oid not in self.known_orders:
+                    self._unknown(oid, t["side"], t["volume"])
+                self._write("venue", "fill", {"order_id": oid, "trade_id": t["id"], "side": t["side"],
+                                              "qty": t["volume"], "price": t["price"], "fee": t["fee"]},
+                            client_order_id=self.known_orders.get(oid))
             coid = self.known_orders.get(oid)
-            self._write("venue", "fill", {"order_id": oid, "trade_id": t["id"], "side": t["side"],
-                                          "qty": t["volume"], "price": t["price"], "fee": t["fee"]},
-                        client_order_id=coid)
+            # Checked for old trades too: an order can fill between listing orders and listing trades.
             if oid not in still_open and oid not in self.closed_orders:
                 self._write("venue", "order_closed", {"order_id": oid, "status": "filled", "message": ""},
                             client_order_id=coid)
@@ -203,14 +207,13 @@ class RecorderCore:
                 self._write("venue", "order_closed", {"order_id": c["id"], "status": "cancelled", "message": ""},
                             client_order_id=self.known_orders.get(c["id"]))
 
-        position = float(balances.get("BTC", {}).get("total", 0))
         open_orders = [{"order_id": o["order_id"], "side": o["side"], "size_btc": o["volume"],
                         "price": o["price"]} for o in orders]
         buying = sum(o["size_btc"] for o in open_orders if o["side"] == "buy")
         override = self.faults.momentum_override()
         self._write("venue", "position_snapshot", {
             "position_btc": position, "price": price,
-            "cash_usd": float(balances.get("USD", {}).get("total", 0)),
+            "cash_usd": cash,
             "exposure_usd": (position + buying) * price, "open_orders": open_orders,
             "momentum_5m": override if override is not None else momentum_from(candles, price, self.clock()),
             "momentum_overridden": override is not None})
@@ -312,8 +315,15 @@ class RecorderCore:
         self.faults.activate(scenario)
         self._write("system", "fault_injected", {"scenario": scenario})
 
+    def chain_status(self) -> tuple[bool, int | None]:
+        """Re-hashing the whole log gets slow as it grows, so reuse a result for 30s."""
+        now = self.clock()
+        if self._chain is None or not timedelta(0) <= now - self._chain[0] < timedelta(seconds=30):
+            self._chain = (now, self.store.verify())
+        return self._chain[1]
+
     def status(self) -> dict:
-        chain_ok, bad_seq = self.store.verify()
+        chain_ok, bad_seq = self.chain_status()
         now = self.clock()
         fresh = self.last_poll is not None and now - self.last_poll < timedelta(seconds=self.settings.poll_s * 5)
         return {

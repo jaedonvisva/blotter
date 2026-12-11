@@ -81,7 +81,12 @@ class Recorder:
         """Send anything queued during an outage, oldest first."""
         if not self.queue.exists():
             return True
-        items = [json.loads(line) for line in self.queue.read_text().splitlines() if line.strip()]
+        items = []
+        for line in self.queue.read_text().splitlines():
+            try:
+                items.append(json.loads(line))
+            except ValueError:  # the process died while writing this line
+                log.warning("skipping an unreadable queued event")
         while items:
             try:
                 if not self._post(items[0]):

@@ -13,6 +13,10 @@
   {% if status.unverified %}<span class="badge high">Agent state unverified: no belief since its last order</span>{% endif %}
   {% if status.fault %}<span class="badge high">Fault injection active: {{ status.fault }}</span>{% endif %}
 </div>
+{% if gaps %}
+<h2>Gaps in watching</h2>
+<div class="card">{% for g in gaps %}<div>{{ g }}</div>{% endfor %}</div>
+{% endif %}
 <h2>Incidents</h2>
 {% if not incidents %}
 <div class="card muted">No incidents recorded.</div>

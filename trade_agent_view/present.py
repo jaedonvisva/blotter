@@ -1,7 +1,7 @@
 """Turn events into the plain-language rows shown on the incident page."""
 from __future__ import annotations
 
-from .events import Event
+from .events import Event, parse_ts
 from .incidents import Incident
 from .ledgers import Ledgers
 
@@ -121,3 +121,21 @@ def ledger_columns(incident: Incident, all_events: list[Event]) -> list[dict]:
     return [{"title": "Decision ledger", "subtitle": "what the agent decided and believes", "rows": decision},
             {"title": "Intent ledger", "subtitle": "what it sent to the exchange", "rows": intent},
             {"title": "Venue ledger", "subtitle": "what the exchange confirms", "rows": venue}]
+
+
+def gaps(events: list[Event]) -> list[str]:
+    """Periods when nothing was watching. A quiet incident list means little without these."""
+    out, lost = [], None
+    clock = "%H:%M:%S"
+    for e in events:
+        if e.type == "venue_gap":
+            lost = e.ts
+        elif e.type in ("venue_recovered", "recorder_started") and lost:
+            out.append(f"Exchange unreachable from {lost:{clock}} to {e.ts:{clock}} ({lost:%b %d})")
+            lost = None
+        if e.type == "recorder_started" and e.payload.get("previous_event_ts"):
+            before = parse_ts(e.payload["previous_event_ts"])
+            out.append(f"Recorder was not running from {before:{clock}} to {e.ts:{clock}} ({before:%b %d})")
+    if lost:
+        out.append(f"Exchange unreachable since {lost:{clock}} ({lost:%b %d}), still ongoing")
+    return out

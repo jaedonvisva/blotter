@@ -69,7 +69,12 @@ class KrakenVenue:
                 ready = asyncio.get_running_loop().create_future()
                 self._stop = asyncio.Event()
                 self._task = asyncio.create_task(self._run(ready, self._stop))
-                self._session = await asyncio.wait_for(ready, self.timeout)
+                try:
+                    self._session = await asyncio.wait_for(asyncio.shield(ready), self.timeout)
+                except (asyncio.TimeoutError, ConnectionError) as exc:
+                    self._task.cancel()
+                    self._task = None
+                    raise ConnectionError(f"kraken-mcp did not start: {exc!r}") from exc
             return self._session
 
     async def call(self, tool: str, args: dict) -> ToolResult:
