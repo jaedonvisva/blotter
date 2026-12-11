@@ -27,17 +27,19 @@
     <div class="tools">
       <div class="tabs">
       {% for key, label in [("all", "Everything"), ("trades", "Trades"), ("holds", "Holds"), ("alerts", "Alerts")] %}
-        <a href="/agents/{{ card.id }}?show={{ key }}{% if q %}&q={{ q|urlencode }}{% endif %}" {% if show == key %}class="here"{% endif %}>{{ label }}</a>
+        <a href="/agents/{{ card.id }}?show={{ key }}{% if q %}&q={{ q|urlencode }}{% endif %}{% if scope == "all" %}&scope=all{% endif %}" {% if show == key %}class="here"{% endif %}>{{ label }}</a>
       {% endfor %}
       </div>
       <form class="search" action="/agents/{{ card.id }}" method="get">
         <input type="hidden" name="show" value="{{ show }}">
+        {% if scope == "all" %}<input type="hidden" name="scope" value="all">{% endif %}
         <input type="search" name="q" value="{{ q }}" placeholder="Search decisions, orders, alerts" aria-label="Search the log">
         <button type="submit">Search</button>
       </form>
     </div>
     <p class="muted" style="margin:0">{{ matched }} block{{ "s" if matched != 1 }}{% if matched > blocks|length %}, showing the latest {{ blocks|length }}{% endif %}.
-      Each block is one decision with what the agent read before it, what it sent, how the exchange replied and any alerts. Newest first.</p>
+      Each block is one decision with what the agent read before it, what it sent, how the exchange replied and any alerts. Newest first.
+      {% if recent %}<br>This view covers the last {{ recent_events }} events so it stays quick. <a href="/agents/{{ card.id }}?show={{ show }}&scope=all{% if q %}&q={{ q|urlencode }}{% endif %}">Search all history</a>{% elif scope == "all" %}<br>Showing all history{% if show == "all" and not q %}{% endif %}. Live updates are slower here. <a href="/agents/{{ card.id }}?show={{ show }}{% if q %}&q={{ q|urlencode }}{% endif %}">Back to recent</a>{% endif %}</p>
     <div class="blocks" data-region="blocks" data-anchor>
     {% if not blocks %}
       <div class="tile empty">{% if q or show != "all" %}Nothing in the log matches.{% else %}Nothing from the agent yet.{% endif %}</div>

@@ -90,7 +90,7 @@ def test_card_states(tmp_path):
 
 def test_day_strip_ends_at_the_latest_day_and_marks_alert_days(tmp_path):
     events = played(tmp_path, "F1").events()
-    days = day_strip(events, count=13)
+    days = day_strip([events], count=13)
     assert len(days) == 13 and days[-1]["date"] == "2026-12-11" and days[-1]["alerts"] >= 2
     assert days[0]["date"] == "2026-11-29" and days[0]["alerts"] == 0
     assert days[-1]["weekday"] == "Fri" and days[-1]["day"] == "11"
@@ -166,3 +166,62 @@ def test_live_feed_lists_what_matters_newest_first(tmp_path):
     assert keys == sorted(keys, reverse=True)
     assert not any(i["text"].startswith("Hold") for i in items)
     assert len(live_feed({"alpha": a.events()}, limit=3)) == 3
+
+
+# -- keeping pages fast as logs grow: work is bounded by what is shown, results unchanged --------------------------
+
+def naive_chart_line(events_by_agent, day):
+    """The obvious (slow) forward-fill the chart is supposed to compute, used as the reference."""
+    from datetime import timedelta
+    from trade_agent_view.fleetview import BUCKETS, FLOOR, LEFT, RIGHT, TOP, _nice_top
+
+    series = {a: [(e.ts, abs(e.payload["position_btc"] * e.payload["price"])) for e in ev
+                  if e.type == "position_snapshot" and e.ts.date().isoformat() == day]
+              for a, ev in events_by_agent.items()}
+    series = {a: p for a, p in series.items() if p}
+    every = [e for ev in events_by_agent.values() for e in ev if e.ts.date().isoformat() == day]
+    t0 = min(ts for p in series.values() for ts, _ in p)
+    t1 = max(e.ts for e in every)
+    span = (t1 - t0).total_seconds()
+    totals = []
+    for i in range(BUCKETS + 1):
+        at = t0 + timedelta(seconds=span * i / BUCKETS)
+        totals.append(sum(([v for ts, v in p if ts <= at] or [p[0][1]])[-1] for p in series.values()))
+    return totals
+
+
+def test_chart_totals_match_the_naive_forward_fill(tmp_path):
+    import re
+    a = played(tmp_path, "F1", "alpha")
+    (tmp_path / "x").mkdir()
+    b = played(tmp_path / "x", "F3", "beta")
+    evs = {"alpha": a.events(), "beta": b.events()}
+    chart = exposure_chart(evs, {"alpha": 10000, "beta": 10000}, "2026-12-11")
+    from trade_agent_view.fleetview import FLOOR, TOP
+    totals = naive_chart_line(evs, "2026-12-11")
+    top = chart["y_labels"][-1]["text"]
+    ys = [float(y) for y in re.findall(r"V(-?[\d.]+)", chart["line"])]
+    scale = {"$20k": 20000, "$10k": 10000, "$50k": 50000, "$25k": 25000}.get(top) or float(top.strip("$k")) * 1000
+    got = [(FLOOR - y) / (FLOOR - TOP) * scale for y in ys]
+    assert len(ys) == len(totals) - 1
+    assert all(abs(g - t) < scale * 0.002 for g, t in zip(got, totals[1:]))
+
+
+def test_trace_over_a_recent_tail_keeps_order_labels_correct(tmp_path):
+    events = played(tmp_path, "F1").events()
+    second = next(e for e in events if e.type == "decision" and e.payload["size_btc"] and "add to" in e.payload["why"])
+    tail = len(events) - events.index(second) + 2
+    blocks = trace(events, tail=tail)
+    assert [b["title"].split(" BTC")[0] for b in blocks if b["has_order"]] == ["Buy $4,800"]
+    lines = [l["text"] for b in blocks for l in b["lines"]]
+    assert any("(A2)" in t for t in lines) and not any("(A1)" in t for t in lines)  # A2 is still A2
+
+
+def test_live_feed_only_looks_at_recent_events_but_labels_stay_right(tmp_path):
+    from trade_agent_view.fleetview import live_feed
+
+    events = played(tmp_path, "F1").events()
+    full = live_feed({"alpha": events}, limit=100)
+    recent = live_feed({"alpha": events}, limit=100, scan=30)
+    assert 0 < len(recent) < len(full)
+    assert recent == [i for i in full if i["key"] in {r["key"] for r in recent}]  # same items, same text, same order

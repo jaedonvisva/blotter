@@ -1,10 +1,12 @@
 """What the overview and agent pages show: per-agent cards, the day strip and the exposure chart."""
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
+from collections import deque
 from datetime import date, datetime, timedelta, timezone
 
 from .core import RecorderCore
-from .activity import _row
+from .activity import _row, tail_of
 from .events import Event
 from .present import Describer
 from .incidents import Incident
@@ -27,52 +29,72 @@ def initials(agent_id: str) -> str:
 def agent_card(core: RecorderCore, events: list[Event], incidents: list[Incident]) -> dict:
     status = core.status()
     now = core.clock()
-    agent_events = [e for e in events if e.source == "agent"]
-    snaps = [e for e in events if e.type == "position_snapshot"]
+    last_agent = next((e for e in reversed(events) if e.source == "agent"), None)
+    last_snap = next((e for e in reversed(events) if e.type == "position_snapshot"), None)
     active = [i for i in incidents if (now - i.alerts[-1].ts).total_seconds() <= core.settings.incident_window_s]
     if not (status["recording"] and status["venue_reachable"] and status["chain_ok"]):
         state = "down"
     elif active:
         state = "alerting"
-    elif not agent_events:
+    elif last_agent is None:
         state = "waiting"
-    elif (now - agent_events[-1].ts).total_seconds() > core.settings.quiet_s:
+    elif (now - last_agent.ts).total_seconds() > core.settings.quiet_s:
         state = "silent"
     else:
         state = "ok"
     problem = ("Not recording" if not status["recording"]
                else f"Log tampered at event {status['chain_bad_seq']}" if not status["chain_ok"]
                else "Exchange unreachable: not watching" if not status["venue_reachable"]
-               else f"No word from the agent since {agent_events[-1].ts:%H:%M:%S}" if state == "silent"
+               else f"No word from the agent since {last_agent.ts:%H:%M:%S}" if state == "silent"
                else "Waiting for the agent's first event" if state == "waiting" else None)
-    marks = [{"kind": "alert" if e.type == "alert" else "order" if e.type == "order_intent" else "decision"}
-             for e in events if e.type in ("decision", "order_intent", "alert")]
+    recent: deque = deque(maxlen=60)
+    total = orders = alerts = 0
+    for e in events:  # one pass: counts, and the latest sixty marks for the dots
+        t = e.type
+        if t == "decision":
+            recent.append("decision")
+        elif t == "order_intent":
+            recent.append("order")
+            orders += e.payload["forwarded"]
+        elif t == "alert":
+            recent.append("alert")
+            alerts += 1
+        else:
+            continue
+        total += 1
     pulse = max((e.seq for e in events if e.source in ("agent", "proxy") or e.type == "alert"), default=0)
-    last = snaps[-1].payload if snaps else None
+    last = last_snap.payload if last_snap else None
     return {
         "id": core.mandate.agent_id, "state": state, "problem": problem, "fault": status["fault"],
-        "orders_sent": sum(e.type == "order_intent" and e.payload["forwarded"] for e in events),
-        "alerts": sum(e.type == "alert" for e in events), "incidents": len(incidents),
+        "orders_sent": orders, "alerts": alerts, "incidents": len(incidents),
         "incident_link": f"/agents/{core.mandate.agent_id}/incidents/{incidents[-1].id}" if incidents else None,
         "position_usd": abs(last["position_btc"] * last["price"]) if last else 0.0,
-        "exposure_cap": core.mandate.max_exposure_usd, "dots": marks[-60:], "dots_total": len(marks), "pulse": pulse,
-        "last_seen": agent_events[-1].ts.strftime("%H:%M:%S") if agent_events else None,
+        "exposure_cap": core.mandate.max_exposure_usd, "dots": [{"kind": k} for k in recent], "dots_total": total, "pulse": pulse,
+        "last_seen": last_agent.ts.strftime("%H:%M:%S") if last_agent else None,
         "initials": initials(core.mandate.agent_id),
     }
 
 
-def day_strip(events: list[Event], count: int = 13, today: date | None = None) -> list[dict]:
-    latest = max((e.ts for e in events), default=None)
+def _span(events: list[Event], start: datetime, end: datetime) -> tuple[int, int]:
+    return bisect_left(events, start, key=lambda e: e.ts), bisect_left(events, end, key=lambda e: e.ts)
+
+
+def day_strip(logs: list[list[Event]], count: int = 13, today: date | None = None) -> list[dict]:
+    """One tile per day for the latest `count` days. `logs` are per-agent event lists, each in time order."""
+    latest = max((log[-1].ts for log in logs if log), default=None)
     end = latest.astimezone(timezone.utc).date() if latest else (today or datetime.now(timezone.utc).date())
-    days = [end - timedelta(days=count - 1 - i) for i in range(count)]
-    per = {d: [0, 0] for d in days}
-    for e in events:
-        d = e.ts.astimezone(timezone.utc).date()
-        if d in per:
-            per[d][0] += 1
-            per[d][1] += e.type == "alert"
-    return [{"date": d.isoformat(), "day": f"{d.day:02d}", "weekday": d.strftime("%a"), "events": per[d][0],
-             "alerts": per[d][1]} for d in days]
+    out = []
+    for i in range(count):
+        d = end - timedelta(days=count - 1 - i)
+        start = datetime(d.year, d.month, d.day, tzinfo=timezone.utc)
+        events = alerts = 0
+        for log in logs:
+            lo, hi = _span(log, start, start + timedelta(days=1))
+            events += hi - lo
+            alerts += sum(e.type == "alert" for e in log[lo:hi])
+        out.append({"date": d.isoformat(), "day": f"{d.day:02d}", "weekday": d.strftime("%a"), "events": events,
+                    "alerts": alerts})
+    return out
 
 
 def _money(v: float) -> str:
@@ -88,18 +110,21 @@ def _nice_top(v: float) -> float:
 
 def exposure_chart(events_by_agent: dict[str, list[Event]], caps: dict[str, float], day: str) -> dict | None:
     """Total position value across the chosen agents on one UTC day, stepped like the log, against their combined cap."""
-    def on_day(e: Event) -> bool:
-        return e.ts.astimezone(timezone.utc).date().isoformat() == day
-
-    series: dict[str, list[tuple[datetime, float]]] = {}
+    d0 = date.fromisoformat(day)
+    start = datetime(d0.year, d0.month, d0.day, tzinfo=timezone.utc)
+    sliced = {}
     for agent, events in events_by_agent.items():
+        lo, hi = _span(events, start, start + timedelta(days=1))
+        sliced[agent] = events[lo:hi]
+    series: dict[str, list[tuple[datetime, float]]] = {}
+    for agent, events in sliced.items():
         pts = [(e.ts, abs(e.payload["position_btc"] * e.payload["price"])) for e in events
-               if e.type == "position_snapshot" and on_day(e)]
+               if e.type == "position_snapshot"]
         if pts:
             series[agent] = pts
     if not series:
         return None
-    every = [e for ev in events_by_agent.values() for e in ev if on_day(e)]
+    every = [e for ev in sliced.values() for e in ev]
     t0 = min(ts for pts in series.values() for ts, _ in pts)
     t1 = max(e.ts for e in every)
     if t1 <= t0:
@@ -109,14 +134,14 @@ def exposure_chart(events_by_agent: dict[str, list[Event]], caps: dict[str, floa
     def x_of(ts: datetime) -> float:
         return round(LEFT + (ts - t0).total_seconds() / span * (RIGHT - LEFT), 1)
 
-    totals = []
-    for i in range(BUCKETS + 1):
-        at = t0 + timedelta(seconds=span * i / BUCKETS)
-        total = 0.0
-        for pts in series.values():
-            seen = [v for ts, v in pts if ts <= at]
-            total += seen[-1] if seen else pts[0][1]
-        totals.append(total)
+    totals = [0.0] * (BUCKETS + 1)
+    for pts in series.values():  # forward-fill each agent's readings onto the buckets, one pass each
+        j = 0
+        for i in range(BUCKETS + 1):
+            at = t0 + timedelta(seconds=span * i / BUCKETS)
+            while j + 1 < len(pts) and pts[j + 1][0] <= at:
+                j += 1
+            totals[i] += pts[j][1]
     cap = sum(caps[a] for a in series)
     top = _nice_top(max(cap, max(totals)) * 1.1)
 
@@ -148,23 +173,30 @@ def live_data(events_by_agent: dict[str, list[Event]], caps: dict[str, float], n
     cut = now - timedelta(seconds=window_s)
     agents = []
     for index, (agent_id, events) in enumerate(events_by_agent.items()):
-        snaps = [(e.ts, abs(e.payload["position_btc"] * e.payload["price"]))
-                 for e in events if e.type == "position_snapshot" and e.ts <= now]
-        inside = [s for s in snaps if s[0] >= cut]
-        before = [s for s in snaps if s[0] < cut][-1:]
+        lo, hi = _span(events, cut, now + timedelta(microseconds=1))
+        inside_events = events[lo:hi]
+        inside = [(e.ts, abs(e.payload["position_btc"] * e.payload["price"]))
+                  for e in inside_events if e.type == "position_snapshot"]
+        before = next(((e.ts, abs(e.payload["position_btc"] * e.payload["price"])) for e in reversed(events[:lo])
+                       if e.type == "position_snapshot"), None)
+        snaps = ([before] if before else []) + inside
         kept: list[list] = []
-        for ts, usd in before + inside:
+        for ts, usd in snaps:
             usd = round(usd, 2)
             if not kept or kept[-1][1] != usd:
                 kept.append([_ms(ts), usd])
         if inside and kept and kept[-1][0] != _ms(inside[-1][0]):
             kept.append([_ms(inside[-1][0]), kept[-1][1]])  # the newest reading, so the line reaches the present
-        held = lambda at: next((u for t, u in reversed(snaps) if t <= at), 0.0)  # noqa: E731
+
+        def held(at: datetime) -> float:
+            i = bisect_right(snaps, at, key=lambda s: s[0])
+            return snaps[i - 1][1] if i else 0.0
+
         agents.append({
             "id": agent_id, "initials": initials(agent_id), "index": index, "cap": caps[agent_id], "points": kept,
-            "orders": [[_ms(e.ts), round(held(e.ts), 2)] for e in events
-                       if e.type == "order_intent" and e.payload["forwarded"] and cut <= e.ts <= now],
-            "alerts": [_ms(e.ts) for e in events if e.type == "alert" and cut <= e.ts <= now],
+            "orders": [[_ms(e.ts), round(held(e.ts), 2)] for e in inside_events
+                       if e.type == "order_intent" and e.payload["forwarded"]],
+            "alerts": [_ms(e.ts) for e in inside_events if e.type == "alert"],
         })
     return {"now_ms": _ms(now), "window_s": window_s, "agents": agents}
 
@@ -172,12 +204,13 @@ def live_data(events_by_agent: dict[str, list[Event]], caps: dict[str, float], n
 FEED_KINDS = {"Decision", "Order", "Venue", "Fault"}
 
 
-def live_feed(events_by_agent: dict[str, list[Event]], limit: int = 14) -> list[dict]:
-    """The latest things that happened across all agents, newest first. Holds, reads and beliefs are left out."""
+def live_feed(events_by_agent: dict[str, list[Event]], limit: int = 14, scan: int = 4000) -> list[dict]:
+    """The latest things that happened across all agents, newest first. Holds, reads and beliefs are left out.
+    Only the latest `scan` events of each agent are looked at."""
     items = []
     for agent_id, events in events_by_agent.items():
         d = Describer(events)
-        for e in events:
+        for e in tail_of(events, scan, d):
             if e.type == "position_snapshot":
                 d.price = e.payload["price"]
                 continue

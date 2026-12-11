@@ -193,3 +193,22 @@ def test_live_polling_script_is_only_on_pages_that_have_live_regions(fleet):
     with web(a) as c:
         assert "EventSource" not in c.get("/").text
         assert "data-region" in c.get("/").text and "livePoll" in c.get("/").text
+
+
+def test_log_search_covers_recent_events_by_default_and_all_history_on_request(fleet, tmp_path, monkeypatch):
+    import trade_agent_view.web as web_module
+    a, _ = fleet
+    with web(a) as c:
+        play(c, a, tmp_path, "F1")
+        monkeypatch.setattr(web_module, "RECENT_EVENTS", 20)
+        recent = text(c.get("/agents/alpha?q=Buy").text)
+        everything = text(c.get("/agents/alpha?q=Buy&scope=all").text)
+        bad = c.get("/agents/alpha?scope=nonsense")
+        html_all = c.get("/agents/alpha?scope=all").text
+        html_recent = c.get("/agents/alpha").text
+    assert "Buy $4,800 BTC" in recent and "Buy $4,900 BTC" not in recent
+    assert "Buy $4,900 BTC" in everything and "Buy $4,800 BTC" in everything
+    assert "the last 20 events" in recent and "Search all history" in recent
+    assert "all history" in everything.lower()
+    assert bad.status_code == 422
+    assert 'data-poll="15000"' in html_all and 'data-poll="1500"' in html_recent

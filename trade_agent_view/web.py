@@ -11,13 +11,14 @@ from jinja2 import Environment, PackageLoader
 from .activity import filter_blocks, trace
 from .core import RecorderCore
 from .fleetview import agent_card, day_strip, exposure_chart, live_data, live_feed
-from .incidents import build_incidents
 from .present import gaps, ledger_columns, timeline_rows
 
 templates = Environment(loader=PackageLoader("trade_agent_view"), autoescape=True)
 Day = Annotated[str | None, Query(pattern=r"^\d{4}-\d{2}-\d{2}$")]
 SHOW = Literal["all", "trades", "holds", "alerts"]
+SCOPE = Literal["recent", "all"]
 BLOCK_LIMIT = 150
+RECENT_EVENTS = 6000  # how far back the log view reads unless asked for all history
 
 
 def router(fleet: dict[str, RecorderCore]) -> APIRouter:
@@ -26,8 +27,8 @@ def router(fleet: dict[str, RecorderCore]) -> APIRouter:
     def load() -> dict:
         data = {}
         for agent_id, core in fleet.items():
-            events = core.store.read()
-            incidents = build_incidents(events, core.mandate, core.settings)
+            events = core.events()
+            incidents = core.incidents()
             data[agent_id] = {"core": core, "events": events, "incidents": incidents,
                               "card": agent_card(core, events, incidents)}
         return data
@@ -50,16 +51,15 @@ def router(fleet: dict[str, RecorderCore]) -> APIRouter:
         return live_data({a: d["events"] for a, d in chosen.items()},
                          {a: d["core"].mandate.max_exposure_usd for a, d in chosen.items()}, now)
 
-    def pick_day(events: list, day: str | None) -> tuple[list[dict], str]:
-        days = day_strip(events)
+    def pick_day(logs: list[list], day: str | None) -> tuple[list[dict], str]:
+        days = day_strip(logs)
         return days, day or days[-1]["date"]
 
     # Plain `def`: these run in a worker thread, so reading a long log never stalls the poller.
     @pages.get("/", response_class=HTMLResponse)
     def overview(day: Day = None):
         data = load()
-        every = [e for d in data.values() for e in d["events"]]
-        days, selected = pick_day(every, day)
+        days, selected = pick_day([d["events"] for d in data.values()], day)
         cards = [d["card"] for d in data.values()]
         chart = exposure_chart({a: d["events"] for a, d in data.items()},
                                {a: d["core"].mandate.max_exposure_usd for a, d in data.items()}, selected)
@@ -78,19 +78,23 @@ def router(fleet: dict[str, RecorderCore]) -> APIRouter:
                                                                 rows=incident_rows(data))
 
     @pages.get("/agents/{agent_id}", response_class=HTMLResponse)
-    def agent(agent_id: str, show: SHOW = "all", q: Annotated[str, Query(max_length=100)] = "", day: Day = None):
+    def agent(agent_id: str, show: SHOW = "all", q: Annotated[str, Query(max_length=100)] = "", day: Day = None,
+              scope: SCOPE = "recent"):
         data = load()
         if agent_id not in data:
             raise HTTPException(404, "no such agent")
         d = data[agent_id]
         core, events = d["core"], d["events"]
-        days, selected = pick_day(events, day)
-        blocks = filter_blocks(trace(events, core.mandate.max_input_age_seconds), show, q)[::-1]
+        days, selected = pick_day([events], day)
+        recent = scope == "recent" and len(events) > RECENT_EVENTS
+        blocks = filter_blocks(trace(events, core.mandate.max_input_age_seconds, RECENT_EVENTS if recent else None),
+                               show, q)[::-1]
         m = core.mandate
         return templates.get_template("agent.html").render(
             **shell(data, "agent", agent_id), card=d["card"], days=days, day=selected, live=live(data, agent_id),
             chart=exposure_chart({agent_id: events}, {agent_id: m.max_exposure_usd}, selected),
-            blocks=blocks[:BLOCK_LIMIT], matched=len(blocks), show=show, q=q,
+            blocks=blocks[:BLOCK_LIMIT], matched=len(blocks), show=show, q=q, scope=scope, recent=recent,
+            recent_events=RECENT_EVENTS, poll_ms=15000 if scope == "all" else 1500,
             incidents=incident_rows(data, agent_id),
             mandate={"exposure": m.max_exposure_usd, "order": m.max_order_usd, "age": m.max_input_age_seconds,
                      "instruments": ", ".join(m.instruments),

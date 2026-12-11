@@ -5,6 +5,7 @@ import asyncio
 import json
 import logging
 import math
+import threading
 import uuid
 from datetime import datetime, timedelta
 from typing import Callable
@@ -13,6 +14,7 @@ from .config import Mandate, Settings
 from .detectors import Engine
 from .events import Event, parse_ts, utcnow
 from .faults import FaultInjector
+from .incidents import Incident, build_incidents
 from .store import EventStore
 from .venue import ALLOWED_TOOLS, MARKET_TOOLS, ORDER_TOOLS, ToolResult, Venue
 
@@ -80,6 +82,9 @@ class RecorderCore:
         self._last_tick: datetime | None = None
         self._market: tuple[datetime, float, list[dict]] | None = None  # when, price, candles
         self._chain: tuple[datetime, tuple[bool, int | None]] | None = None
+        self._cache: list[Event] = []  # the log as pages see it; the log is append-only, so it only ever grows
+        self._cache_lock = threading.Lock()  # pages run in worker threads, the recorder in the event loop
+        self._incidents: tuple[int, list[Incident]] | None = None
 
     @property
     def lock(self) -> asyncio.Lock:
@@ -87,6 +92,23 @@ class RecorderCore:
         if self._lock_loop is not loop:
             self._lock, self._lock_loop = asyncio.Lock(), loop
         return self._lock
+
+    # -- reading, for the pages ------------------------------------------------
+
+    def events(self) -> list[Event]:
+        """The whole log, reading only the rows added since the last call. A copy: callers may not change the cache."""
+        with self._cache_lock:
+            self._cache.extend(self.store.read(self._cache[-1].seq if self._cache else 0))
+            return list(self._cache)
+
+    def incidents(self) -> list[Incident]:
+        """Incidents are a pure function of the log, so they are rebuilt only when the log has grown."""
+        events = self.events()
+        last = events[-1].seq if events else 0
+        with self._cache_lock:
+            if self._incidents is None or self._incidents[0] != last:
+                self._incidents = (last, build_incidents(events, self.mandate, self.settings))
+            return list(self._incidents[1])
 
     # -- writing ---------------------------------------------------------------
 

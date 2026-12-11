@@ -85,10 +85,25 @@ def _decision_title(e: Event, d: Describer) -> str:
     return f"{action} {d.text(e).split(':')[0].split(' ', 1)[1]}" if size else action
 
 
-def trace(events: list[Event], max_age: float = 30) -> list[dict]:
+def tail_of(events: list[Event], tail: int | None, d: Describer) -> list[Event]:
+    """The last `tail` events, with the describer's price seeded from the reading just before them. Order labels (A1,
+    A2...) were already numbered from the whole log when the describer was built, so they stay right."""
+    if not tail or len(events) <= tail:
+        return events
+    cut = len(events) - tail
+    for i in range(cut - 1, -1, -1):
+        if events[i].type == "position_snapshot":
+            d.price = events[i].payload["price"]
+            break
+    return events[cut:]
+
+
+def trace(events: list[Event], max_age: float = 30, tail: int | None = None) -> list[dict]:
     """Oldest first. One block per decision, holding the reads before it, its orders, the exchange's replies,
-    the agent's beliefs and any alerts that fired while it was the latest decision."""
+    the agent's beliefs and any alerts that fired while it was the latest decision. `tail` looks only at the latest
+    events, which keeps long logs fast."""
     d = Describer(events)
+    events = tail_of(events, tail, d)
     blocks: list[dict] = []
     by_decision: dict[str, dict] = {}
     by_order: dict[str, dict] = {}

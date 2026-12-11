@@ -225,7 +225,7 @@
     .rail hr { display:none; } .line { grid-template-columns:70px minmax(0, 1fr); } .line .k { display:none; } .line .n { display:none; } }
 </style>
 </head>
-<body>
+<body data-poll="{{ poll_ms|default(1500) }}">
 <aside class="rail" aria-label="Navigation" data-region="chrome-rail">
   <a href="/" title="Overview" {% if page == "overview" %}class="here"{% endif %}>
     <svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></svg>
@@ -308,7 +308,7 @@
     } catch (e) { failing++; if (failing > 1) setState("down"); }
     finally { busy = false; }
   }
-  setInterval(livePoll, 1500);
+  setInterval(livePoll, +document.body.dataset.poll || 1500);
   document.addEventListener("visibilitychange", () => { if (document.hidden) setState("paused"); else livePoll(); });
 
   /* ---- 2. the scrolling live chart ---------------------------------------------------------------------- */

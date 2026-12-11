@@ -163,8 +163,8 @@ def create_app(cores: RecorderCore | list[RecorderCore], poll: bool = True) -> F
     @app.get("/api/telemetry")
     def telemetry(agent: str | None = None):
         if agent is None and not single:
-            return {"agents": {i: summarize(c.store.read()) for i, c in fleet.items()}}
-        return summarize(pick(agent).store.read())
+            return {"agents": {i: summarize(c.events()) for i, c in fleet.items()}}
+        return summarize(pick(agent).events())
 
     app.include_router(web_router(fleet))
     for m in mcp_apps:
