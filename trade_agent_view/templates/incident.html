@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}{{ incident.summary }}{% endblock %}
+{% block body %}
+<p><a href="/">← All incidents</a></p>
+<header id="header">
+  <span class="badge {{ incident.severity }}">{{ incident.severity|capitalize }}</span>
+  <span class="muted">{{ incident.agent_id }} · {{ incident.started.strftime("%Y-%m-%d") }} (UTC)</span>
+  <h1>{{ incident.summary }}</h1>
+</header>
+
+<section id="timeline">
+  <h2>Timeline</h2>
+  <div class="card scroll"><table>
+  {% for r in rows %}
+    <tr class="{{ r.source }}{% if r.divergence %} divergence{% endif %}">
+      <td class="time">{{ r.time }}</td><td class="kind">{{ r.kind }}</td>
+      <td>{{ r.text }}{% if r.divergence %}<span class="flag">← first divergence</span>{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </table></div>
+</section>
+
+<section id="ledgers">
+  <h2>Ledgers at first divergence</h2>
+  <div class="ledgers">
+  {% for l in ledgers %}
+    <div class="card"><h3>{{ l.title }}</h3><div class="muted">{{ l.subtitle }}</div>
+      <ul>{% for row in l.rows %}<li>{{ row }}</li>{% else %}<li class="muted">nothing yet</li>{% endfor %}</ul>
+    </div>
+  {% endfor %}
+  </div>
+</section>
+
+<section id="cause">
+  <h2>Root cause</h2>
+  <div class="card"><strong>{{ incident.root_cause }}</strong><br>
+    <span class="muted">Suggested fix:</span> {{ incident.suggested_fix }}</div>
+</section>
+
+<section id="raw">
+  <h2>Raw events</h2>
+  {% if chain_ok %}<p class="good">Hash chain verified</p>
+  {% else %}<p class="bad">Hash chain broken at event {{ bad_seq }}: this log has been altered</p>{% endif %}
+  <div class="card">
+  {% for e in raw %}
+    <details><summary>#{{ e.seq }} {{ e.source }} {{ e.type }} {{ e.hash }}</summary><pre>{{ e.json }}</pre></details>
+  {% endfor %}
+  </div>
+</section>
+{% endblock %}

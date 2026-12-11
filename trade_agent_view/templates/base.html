@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+{% block head %}{% endblock %}
+<title>{% block title %}Flight recorder{% endblock %}</title>
+<style>
+  :root { --bg:#fbfbfa; --card:#fff; --text:#1a1c1e; --muted:#6a7076; --line:#e3e4e2;
+          --agent:#7a4fd0; --proxy:#1668c7; --venue:#0f7a52; --alert:#c2332b; --system:#6a7076;
+          --mark:#fff3d1; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#131517; --card:#1b1e21; --text:#e8e9ea; --muted:#9aa1a8; --line:#2d3135;
+            --agent:#b395f0; --proxy:#6cb0f5; --venue:#52c796; --alert:#ff7b72; --system:#9aa1a8;
+            --mark:#3d3210; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text);
+         font:15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  main { max-width:1000px; margin:0 auto; padding:28px 20px 80px; }
+  a { color:var(--proxy); }
+  h1 { font-size:22px; margin:6px 0 2px; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.07em; color:var(--muted); margin:34px 0 10px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
+  .muted { color:var(--muted); }
+  .badge { display:inline-block; font-size:12px; font-weight:600; padding:1px 9px; border-radius:99px;
+           border:1px solid currentColor; }
+  .critical, .bad { color:var(--alert); } .high { color:#c07a00; } .good { color:var(--venue); }
+  .status { display:flex; flex-wrap:wrap; gap:8px; margin:14px 0; }
+  ul.incidents { list-style:none; padding:0; display:grid; gap:10px; }
+  table { width:100%; border-collapse:collapse; }
+  td { padding:7px 10px; border-top:1px solid var(--line); vertical-align:top; }
+  tr:first-child td { border-top:0; }
+  td.time { white-space:nowrap; font-variant-numeric:tabular-nums; color:var(--muted); width:1%; }
+  td.kind { white-space:nowrap; font-weight:600; width:1%; }
+  tr.agent td.kind { color:var(--agent); } tr.proxy td.kind { color:var(--proxy); }
+  tr.venue td.kind { color:var(--venue); } tr.alert td.kind { color:var(--alert); }
+  tr.system td.kind { color:var(--system); }
+  tr.divergence td { background:var(--mark); }
+  .flag { font-weight:700; color:var(--alert); white-space:nowrap; margin-left:8px; }
+  .ledgers { display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:12px; }
+  .ledgers h3 { margin:0; font-size:15px; } .ledgers ul { padding-left:18px; margin:10px 0 0; }
+  details { border-top:1px solid var(--line); padding:6px 0; }
+  summary { cursor:pointer; font-family:ui-monospace, Menlo, monospace; font-size:13px; }
+  pre { overflow-x:auto; font-size:12px; }
+  .scroll { overflow-x:auto; }
+</style>
+</head>
+<body><main>{% block body %}{% endblock %}</main></body>
+</html>

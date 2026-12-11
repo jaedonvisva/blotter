@@ -15,6 +15,7 @@ from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .core import RecorderCore
+from .web import router as web_router
 
 log = logging.getLogger("trade_agent_view")
 LOCAL_HOSTS = ["127.0.0.1", "localhost"]
@@ -124,5 +125,6 @@ def create_app(core: RecorderCore, poll: bool = True) -> FastAPI:
     async def status():
         return core.status()
 
+    app.include_router(web_router(core))
     app.router.routes.extend(mcp_app.routes)
     return app

@@ -261,3 +261,15 @@ def test_replay_gives_identical_alerts():
     engine = Engine(Mandate(), Settings())
     replayed = [a for e in log.events for a in engine.process(e)]
     assert replayed == log.alerts and len(replayed) >= 3
+
+
+def test_divergence_is_the_first_wrong_belief_even_if_the_venue_moved_first():
+    log = Log()
+    log.snap(0)
+    log.belief(1)
+    log.snap(2, position=0.06)  # order executes; old belief is briefly behind
+    wrong = log.belief(3, position=0.1)
+    log.belief(6, position=0.1)
+    log.snap(13, position=0.06)  # 11s after the venue moved: the timer did not restart
+    assert log.reasons() == ["state_mismatch"]
+    assert log.alerts[0]["divergence_event_id"] == wrong.event_id

@@ -41,7 +41,8 @@ class Engine:
 
     def _reset_timers(self):
         """Forget anything that needs continuous observation: used after a gap in watching."""
-        self.mismatch_since = None  # (datetime, event_id)
+        self.mismatch_since = None  # (datetime, event_id of the first divergence)
+        self.blamed_belief = False
         self.exit_since = None  # when the exit rule became true
         self.held_since = None  # when it became true while holding a position
         self.sold = False
@@ -55,7 +56,6 @@ class Engine:
             self._reset_timers()
             self.ledgers.snapshot = None
             return []
-        previous_snapshot = self.ledgers.snapshot
         prior_intents = list(self.ledgers.intents.values())
         self.ledgers.apply(e)
         if e.source in ("agent", "proxy"):
@@ -66,7 +66,7 @@ class Engine:
         if handler is None:
             return []
         out: list[dict] = []
-        handler(e, out, previous_snapshot, prior_intents)
+        handler(e, out, prior_intents)
         return out
 
     def _alert(self, out, detector, reason, trigger: Event, detail: str, summary: str, divergence: str | None = None):
@@ -88,23 +88,25 @@ class Engine:
         return any(abs(x - y) > tol for x, y in pairs)
 
     def _clear_mismatch(self):
-        self.mismatch_since, self.mismatch_alerted, self.during_alerted = None, False, False
+        self.mismatch_since, self.blamed_belief = None, False
+        self.mismatch_alerted = self.during_alerted = False
 
     def _on_belief(self, e, out, *_):
         if not self._differs(self.ledgers.snapshot):
             self._clear_mismatch()
+        elif not self.blamed_belief:
+            # The agent has now asserted something false: that is the first divergence.
+            # The timer still runs from when the two first disagreed.
+            since = self.mismatch_since[0] if self.mismatch_since else e.ts
+            self.mismatch_since, self.blamed_belief = (since, e.event_id), True
 
-    def _check_mismatch(self, e: Event, out, previous: Event | None):
+    def _check_mismatch(self, e: Event, out):
         belief = self.ledgers.belief
         if not self._differs(e):
             self._clear_mismatch()
             return
         if self.mismatch_since is None:
-            # If the venue already disagreed when the belief arrived, the belief is where it went wrong.
-            if previous is not None and belief.seq > previous.seq and self._differs(previous):
-                self.mismatch_since = (belief.ts, belief.event_id)
-            else:
-                self.mismatch_since = (e.ts, e.event_id)
+            self.mismatch_since = (e.ts, e.event_id)
         since, first = self.mismatch_since
         if not self.mismatch_alerted and (e.ts - since).total_seconds() > self.settings.grace_s:
             self.mismatch_alerted = True
@@ -121,7 +123,7 @@ class Engine:
 
     # -- order intents: D1, D3, D4 --------------------------------------------
 
-    def _on_order_intent(self, e, out, previous, prior_intents):
+    def _on_order_intent(self, e, out, prior_intents):
         side = side_of(e)
         if side is None or not e.payload.get("forwarded"):
             return
@@ -196,9 +198,9 @@ class Engine:
 
     # -- D3, D4 on venue state -------------------------------------------------
 
-    def _on_position_snapshot(self, e, out, previous, _):
+    def _on_position_snapshot(self, e, out, _):
         v = e.payload
-        self._check_mismatch(e, out, previous)
+        self._check_mismatch(e, out)
         self._check_quiet(e, out)
 
         over = v["exposure_usd"] > self.mandate.max_exposure_usd + 0.005

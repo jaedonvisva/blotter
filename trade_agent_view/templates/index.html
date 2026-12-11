@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block head %}<meta http-equiv="refresh" content="5">{% endblock %}
+{% block body %}
+<h1>Flight recorder</h1>
+<div class="muted">Watching {{ status.agent_id }}</div>
+<div class="status">
+  {% if status.recording %}<span class="badge good">Recording</span>
+  {% else %}<span class="badge bad">NOT RECORDING</span>{% endif %}
+  {% if status.venue_reachable %}<span class="badge good">Exchange reachable</span>
+  {% else %}<span class="badge bad">Exchange unreachable: not watching</span>{% endif %}
+  {% if status.chain_ok %}<span class="badge good">Log intact</span>
+  {% else %}<span class="badge bad">Log tampered at event {{ status.chain_bad_seq }}</span>{% endif %}
+  {% if status.unverified %}<span class="badge high">Agent state unverified: no belief since its last order</span>{% endif %}
+  {% if status.fault %}<span class="badge high">Fault injection active: {{ status.fault }}</span>{% endif %}
+</div>
+<h2>Incidents</h2>
+{% if not incidents %}
+<div class="card muted">No incidents recorded.</div>
+{% else %}
+<ul class="incidents">
+{% for i in incidents %}
+  <li class="card">
+    <span class="badge {{ i.severity }}">{{ i.severity|capitalize }}</span>
+    <a href="/incidents/{{ i.id }}">{{ i.summary }}</a>
+    <div class="muted">{{ i.started.strftime("%Y-%m-%d %H:%M:%S") }} UTC · {{ i.agent_id }} · {{ i.root_cause }} ·
+      {{ i.alerts|length }} alert{{ "s" if i.alerts|length != 1 }}</div>
+  </li>
+{% endfor %}
+</ul>
+{% endif %}
+{% endblock %}

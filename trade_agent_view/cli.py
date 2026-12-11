@@ -1,0 +1,179 @@
+"""`tav` command line."""
+from __future__ import annotations
+
+import argparse
+import logging
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import httpx
+
+from .config import Settings, load_mandate
+from .events import utcnow
+from .store import SQLiteStore
+
+DEFAULT_URL = "http://127.0.0.1:8787"
+PAPER_CAPITAL = "100000"
+
+
+def find_binary(name: str) -> str:
+    candidates = [Path(os.environ["TAV_KRAKEN_DIR"]) / name] if os.environ.get("TAV_KRAKEN_DIR") else []
+    candidates.append(Path.cwd() / ".tools" / name)
+    for c in candidates:
+        if c.exists():
+            return str(c)
+    found = shutil.which(name)
+    if not found:
+        raise SystemExit(f"{name} not found. Install kraken-cli (see README) or set TAV_KRAKEN_DIR.")
+    return found
+
+
+def ensure_workspace(name: str):
+    """Create the paper account on first use. It is paper-only: no credentials involved."""
+    kraken = find_binary("kraken")
+    env = {**os.environ, "KRAKEN_NO_ATTRIBUTION": "true", "KRAKEN_NO_UPDATE_CHECK": "true"}
+    if subprocess.run([kraken, "workspace", "show", name, "-o", "json"], env=env, capture_output=True).returncode:
+        made = subprocess.run([kraken, "paper", "init", name, "--capital", PAPER_CAPITAL, "--fee-rate", "0.0026",
+                               "-o", "json"], env=env, capture_output=True, text=True)
+        if made.returncode:
+            raise SystemExit(f"could not create paper workspace {name!r}: {made.stderr or made.stdout}")
+    shown = subprocess.run([kraken, "workspace", "show", name, "-o", "json"], env=env, capture_output=True, text=True)
+    if '"live"' in shown.stdout:
+        raise SystemExit(f"workspace {name!r} is a LIVE workspace; this tool is paper only")
+
+
+def build_core(args):
+    from .core import RecorderCore
+    from .venue import FakeVenue, KrakenVenue
+
+    if args.venue == "fake":
+        venue = FakeVenue(clock=utcnow)
+    else:
+        ensure_workspace(args.workspace)
+        venue = KrakenVenue(find_binary("kraken-mcp"), args.workspace)
+    return RecorderCore(SQLiteStore(args.db), venue, load_mandate(args.mandate), Settings())
+
+
+def serve(args) -> int:
+    import uvicorn
+
+    from .server import create_app
+
+    app = create_app(build_core(args))
+    print(f"Recorder:  http://127.0.0.1:{args.port}\nMCP proxy: http://127.0.0.1:{args.port}/mcp")
+    uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
+    return 0
+
+
+def _post_fault(url: str, scenario: str | None):
+    httpx.post(f"{url}/api/fault", json={"scenario": scenario}, timeout=30).raise_for_status()
+
+
+def fault(args) -> int:
+    scenario = None if args.scenario == "clear" else args.scenario
+    _post_fault(args.url, scenario)
+    print("faults cleared" if scenario is None else f"{scenario} active")
+    return 0
+
+
+def scenario(args) -> int:
+    from .agent.scripted import run_scenario
+    from .sdk import Recorder
+
+    rec = Recorder(args.agent_id, url=args.url)
+    print(f"running {args.scenario} (about a minute)...")
+    try:
+        run_scenario(rec, args.scenario, time.sleep, lambda s: _post_fault(args.url, s))
+    finally:
+        _post_fault(args.url, None)
+    print(f"done. Open {args.url} to see the incident.")
+    return 0
+
+
+def agent(args) -> int:
+    from .agent.llm import llm_decide
+    from .agent.momentum import MomentumAgent, rule_decide
+    from .sdk import Recorder, RecorderUnavailable
+
+    decide = rule_decide
+    if args.llm:
+        base, model = os.environ.get("TAV_LLM_BASE_URL"), os.environ.get("TAV_LLM_MODEL")
+        if not base or not model:
+            print("set TAV_LLM_BASE_URL and TAV_LLM_MODEL (and TAV_LLM_API_KEY if needed)", file=sys.stderr)
+            return 2
+        decide = llm_decide(base, model, os.environ.get("TAV_LLM_API_KEY", ""))
+    bot = MomentumAgent(Recorder(args.agent_id, url=args.url), decide)
+    end = time.monotonic() + args.duration if args.duration else None
+    while end is None or time.monotonic() < end:
+        try:
+            d = bot.step()
+            print(f"{utcnow():%H:%M:%S} {d.action:4} {d.why}", flush=True)
+        except (RecorderUnavailable, ConnectionError, KeyError) as exc:
+            print(f"{utcnow():%H:%M:%S} skipped: {exc}", file=sys.stderr, flush=True)
+        time.sleep(args.interval)
+    return 0
+
+
+def verify(args) -> int:
+    if not Path(args.db).exists():
+        print(f"no log at {args.db}", file=sys.stderr)
+        return 2
+    store = SQLiteStore(args.db)
+    ok, bad = store.verify()
+    print(f"hash chain intact ({len(store.read())} events)" if ok else f"hash chain broken at event {bad}")
+    return 0 if ok else 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="tav", description="Flight recorder for AI trading agents (paper only)")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    s = sub.add_parser("serve", help="run the recorder, proxy and web pages")
+    s.add_argument("--mandate", default="examples/mandate.yaml")
+    s.add_argument("--db", default="data/events.db")
+    s.add_argument("--workspace", default="tav", help="Kraken paper workspace")
+    s.add_argument("--venue", choices=["kraken", "fake"], default="kraken", help="fake needs no network")
+    s.add_argument("--port", type=int, default=8787)
+    s.set_defaults(run=serve)
+
+    f = sub.add_parser("fault", help="turn a fault on (F1-F5) or clear")
+    f.add_argument("scenario", choices=["F1", "F2", "F3", "F4", "F5", "clear"])
+    f.add_argument("--url", default=DEFAULT_URL)
+    f.set_defaults(run=fault)
+
+    c = sub.add_parser("scenario", help="run a scripted failure end to end")
+    c.add_argument("scenario", choices=["F1", "F2", "F3", "F4", "F5"])
+    c.add_argument("--url", default=DEFAULT_URL)
+    c.add_argument("--agent-id", default="btc-momentum-01")
+    c.set_defaults(run=scenario)
+
+    a = sub.add_parser("agent", help="run the reference agent")
+    a.add_argument("--llm", action="store_true", help="decide with a model instead of fixed rules")
+    a.add_argument("--interval", type=float, default=5)
+    a.add_argument("--duration", type=float, help="seconds; default runs until stopped")
+    a.add_argument("--url", default=DEFAULT_URL)
+    a.add_argument("--agent-id", default="btc-momentum-01")
+    a.set_defaults(run=agent)
+
+    v = sub.add_parser("verify", help="check the event log has not been altered")
+    v.add_argument("--db", default="data/events.db")
+    v.set_defaults(run=verify)
+
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(message)s")
+    try:
+        return args.run(args)
+    except httpx.HTTPError as exc:
+        print(f"cannot reach the recorder at {getattr(args, 'url', DEFAULT_URL)} (is it running?): {exc}",
+              file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())
