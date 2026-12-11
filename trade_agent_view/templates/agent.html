@@ -1,43 +1,98 @@
 {% extends "base.html" %}
-{% set page = "agent" %}
-{% block head %}<meta http-equiv="refresh" content="5">{% endblock %}
-{% block title %}Agent activity{% endblock %}
-{% block crumbs %}<b>Agent activity</b>{% endblock %}
+{% block head %}{% if not q %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block title %}{{ card.id }}{% endblock %}
 {% block body %}
-<div class="strip">
-  <div><b>{{ telemetry.decisions.total }}</b> decisions</div>
-  <div><b>{{ telemetry.orders.sent }}</b> order{{ "s" if telemetry.orders.sent != 1 }} sent</div>
-  <div><b>{{ telemetry.orders.blocked }}</b> blocked</div>
-  <div><b>{{ telemetry.orders.rejected }}</b> rejected</div>
-  <div><b>{{ telemetry.orders.filled }}</b> filled</div>
-  <div {% if telemetry.alerts %}class="bad"{% endif %}><b>{{ telemetry.alerts|length }}</b> alert{{ "s" if telemetry.alerts|length != 1 }}</div>
-  <div><b>{% if telemetry.order_latency_ms.count %}{{ telemetry.order_latency_ms.median|round|int }} ms{% else %}-{% endif %}</b> order reply, median</div>
-  <div><b>{% if telemetry.polls.median_gap_s %}{{ telemetry.polls.median_gap_s }}s{% else %}-{% endif %}</b> exchange poll</div>
-  <div {% if telemetry.gaps %}class="bad"{% endif %}><b>{{ telemetry.gaps }}</b> gap{{ "s" if telemetry.gaps != 1 }} in watching</div>
-  <div><b>{{ telemetry.chain_events }}</b> events · <a href="/api/telemetry">all numbers</a></div>
-</div>
-<div class="filters">
-  {% for key, label in [("all", "Everything"), ("decisions", "Decisions and beliefs"), ("orders", "Orders and replies"),
-                        ("reads", "Reads"), ("alerts", "Alerts")] %}
-  <a href="/agent?show={{ key }}" {% if show == key %}class="here"{% endif %}>{{ label }}</a>
-  {% endfor %}
-</div>
-<section class="panel">
-  <h2>{{ total }} row{{ "s" if total != 1 }}{% if total > rows|length %}, showing the latest {{ rows|length }}{% endif %}
-    <small>newest first</small></h2>
-  {% if not rows %}
-  <div class="empty">Nothing from the agent yet.</div>
-  {% else %}
-  <div class="scroll"><table><tbody>
-  {% for r in rows %}
-    <tr class="{{ r.source }}">
-      <td class="time">{{ r.time }}{% if r.count > 1 %}<br>to {{ r.last_time }}{% endif %}</td>
-      <td class="kind">{{ r.kind }}</td>
-      <td>{{ r.text }}{% if r.count > 1 %} <span class="muted mono">×{{ r.count }}</span>{% endif %}</td>
-      <td class="note">{% if "stale" in r.note %}<span class="stale">{{ r.note }}</span>{% else %}{{ r.note }}{% endif %}</td>
-    </tr>
-  {% endfor %}
-  </tbody></table></div>
-  {% endif %}
+<section>
+  <a class="back" href="/">← All agents</a>
+  <div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap">
+    <span class="avatar" style="width:52px;height:52px;font-size:16px">{{ card.initials }}</span>
+    <h1>{{ card.id }}</h1>
+    <span class="tag {{ card.state }}">{{ {"ok":"Healthy","alerting":"Alerting","waiting":"Waiting","silent":"Silent","down":"Down"}[card.state] }}</span>
+    {% if card.fault %}<span class="tag high">Fault injection active: {{ card.fault }}</span>{% endif %}
+    {% if card.problem %}<span class="problem">{{ card.problem }}</span>{% endif %}
+  </div>
 </section>
+<div class="stats">
+  <div class="tile"><b>${{ "{:,.0f}".format(card.position_usd) }}</b><span>position, of ${{ "{:,.0f}".format(card.exposure_cap) }} allowed</span></div>
+  <div class="tile"><b>{{ card.orders_sent }}</b><span>orders sent</span></div>
+  <div class="tile {% if card.alerts %}bad{% endif %}"><b>{{ card.alerts }}</b><span>alerts in {{ card.incidents }} incident{{ "s" if card.incidents != 1 }}</span></div>
+  <div class="tile"><b>{{ card.last_seen or "–" }}</b><span>last word from the agent (UTC)</span></div>
+</div>
+{% set extra = "show=" ~ show ~ ("&q=" ~ q|urlencode if q else "") %}
+{% include "_days.html" %}
+{% include "_chart.html" %}
+<div class="split">
+  <section class="col">
+    <h2 style="margin-bottom:0">Log</h2>
+    <div class="tools">
+      <div class="tabs">
+      {% for key, label in [("all", "Everything"), ("trades", "Trades"), ("holds", "Holds"), ("alerts", "Alerts")] %}
+        <a href="/agents/{{ card.id }}?show={{ key }}{% if q %}&q={{ q|urlencode }}{% endif %}" {% if show == key %}class="here"{% endif %}>{{ label }}</a>
+      {% endfor %}
+      </div>
+      <form class="search" action="/agents/{{ card.id }}" method="get">
+        <input type="hidden" name="show" value="{{ show }}">
+        <input type="search" name="q" value="{{ q }}" placeholder="Search decisions, orders, alerts" aria-label="Search the log">
+        <button type="submit">Search</button>
+      </form>
+    </div>
+    <p class="muted" style="margin:0">{{ matched }} block{{ "s" if matched != 1 }}{% if matched > blocks|length %}, showing the latest {{ blocks|length }}{% endif %}.
+      Each block is one decision with what the agent read before it, what it sent, how the exchange replied and any alerts. Newest first.</p>
+    {% if not blocks %}
+      <div class="tile empty">{% if q or show != "all" %}Nothing in the log matches.{% else %}Nothing from the agent yet.{% endif %}</div>
+    {% else %}
+    <div class="blocks">
+    {% for b in blocks %}
+      <article class="block {{ b.tone }}">
+        <header>
+          <span class="when">{{ b.time }}{% if b.last_time != b.time %}–{{ b.last_time }}{% endif %}</span>
+          <h3>{{ b.title }}</h3>
+          <span class="chips">
+            {% if b.count > 1 %}<span class="chip plain">×{{ b.count }}</span>{% endif %}
+            {% if b.age is not none %}<span class="chip {{ 'red' if b.stale else 'plain' }}">data {{ b.age|round|int }}s old{% if b.stale %}, stale{% endif %}</span>{% endif %}
+            {% if b.alerts %}<span class="chip red">{{ b.alerts }} alert{{ "s" if b.alerts != 1 }}</span>{% endif %}
+          </span>
+        </header>
+        {% if b.why %}<div class="why">{{ b.why }}</div>{% endif %}
+        {% if b.lines %}
+        <div class="lines">
+          {% for l in b.lines %}
+          <div class="line {{ l.source }}"><span class="t">{{ l.time }}</span><span class="k">{{ l.kind }}</span>
+            <span>{{ l.text }}{% if l.count > 1 %} <span class="muted mono">×{{ l.count }}</span>{% endif %}</span>
+            <span class="n">{{ l.note }}</span></div>
+          {% endfor %}
+        </div>
+        {% endif %}
+        <div class="refs">events #{{ b.first_seq }}{% if b.last_seq != b.first_seq %}–#{{ b.last_seq }}{% endif %}</div>
+      </article>
+    {% endfor %}
+    </div>
+    {% endif %}
+  </section>
+  <div class="col">
+    <section>
+      <h2>Mandate</h2>
+      <div class="tile stack" style="gap:8px">
+        <div style="display:flex;justify-content:space-between"><span class="muted">Instruments</span><span>{{ mandate.instruments }}</span></div>
+        <div style="display:flex;justify-content:space-between"><span class="muted">Exposure cap</span><span class="mono">${{ "{:,.0f}".format(mandate.exposure) }}</span></div>
+        <div style="display:flex;justify-content:space-between"><span class="muted">Largest order</span><span class="mono">${{ "{:,.0f}".format(mandate.order) }}</span></div>
+        <div style="display:flex;justify-content:space-between"><span class="muted">Data may be</span><span class="mono">{{ mandate.age|round|int }}s old</span></div>
+        {% for x in mandate.exits %}<div style="display:flex;justify-content:space-between"><span class="muted">Exit rule</span><span class="mono">{{ x }}</span></div>{% endfor %}
+      </div>
+    </section>
+    <section>
+      <h2>Incidents</h2>
+      <div class="stack">
+      {% for i in incidents %}
+        <a class="row" href="{{ i.link }}"><span class="tag {{ i.severity }}" style="padding:0 7px"></span>
+          <div class="t"><b>{{ i.summary }}</b><span>{{ i.root_cause }} · {{ i.started.strftime("%H:%M:%S") }}</span></div>
+          <span class="chip plain">{{ i.alerts }}</span></a>
+      {% else %}<div class="row muted">No incidents.</div>{% endfor %}
+      </div>
+    </section>
+    {% if gaps %}
+    <section><h2>Gaps in watching</h2><div class="stack">{% for g in gaps %}<div class="row"><div class="t"><span style="white-space:normal">{{ g }}</span></div></div>{% endfor %}</div></section>
+    {% endif %}
+  </div>
+</div>
 {% endblock %}

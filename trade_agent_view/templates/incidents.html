@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block head %}<meta http-equiv="refresh" content="5">{% endblock %}
+{% block title %}Incidents{% endblock %}
+{% block body %}
+<h1>Incidents</h1>
+<div class="tile flush">
+{% if not rows %}
+  <div class="empty">No incidents recorded.</div>
+{% else %}
+  <div class="scroll"><table>
+    <thead><tr><th>Severity</th><th>Incident</th><th>Root cause</th><th>Agent</th><th>Started (UTC)</th><th>Alerts</th></tr></thead>
+    <tbody>
+    {% for i in rows %}
+      <tr>
+        <td><span class="tag {{ i.severity }}">{{ i.severity|capitalize }}</span></td>
+        <td><a href="{{ i.link }}"><b>{{ i.summary }}</b></a></td>
+        <td>{{ i.root_cause }}</td>
+        <td><a href="/agents/{{ i.agent }}" class="mono muted">{{ i.agent }}</a></td>
+        <td class="mono muted">{{ i.started.strftime("%Y-%m-%d %H:%M:%S") }}</td>
+        <td class="mono">{{ i.alerts }} alert{{ "s" if i.alerts != 1 }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+{% endif %}
+</div>
+{% endblock %}

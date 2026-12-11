@@ -43,12 +43,34 @@ tav scenario F1            # an agent that treats a partial fill as a full one
 Open <http://127.0.0.1:8787>. The incident shows the timeline, the three ledgers side by
 side at the first divergence, the root cause, and the raw events.
 
-**Agent activity** (<http://127.0.0.1:8787/agent>) lists everything the agent did, newest first: each
-decision with how old its data was (stale data is marked), what it believed, what it read, every order
-it sent (including ones the recorder blocked) and what the exchange replied, with the alerts in between.
-Filter by decisions, orders, reads or alerts. The numbers at its top (orders sent, blocked, rejected,
-reply time, poll spacing, alerts and how long each took) are also at `/api/telemetry`, and
+The overview shows every agent as a card (state, position against its cap, latest activity as dots), a day
+strip and a chart of position value against the exposure cap, what needs attention, and who has stopped reporting.
+Click an agent for its **log**: one block per decision, with what the agent read before it, what it sent, how the
+exchange replied, what it believed afterwards and any alerts that fired meanwhile. Stale data is flagged, orders the
+agent sent without logging a decision are called out, long runs of identical holds collapse into one block, and you
+can filter (trades, holds, alerts) and search. The numbers behind it are at `/api/telemetry`, and
 `tav telemetry --db data/events.db` prints them for any saved log.
+
+## Watch several agents
+
+Each agent needs its own paper account (otherwise their positions mix and nobody can say whose fault a mismatch is),
+its own mandate and its own log. List them in a fleet file ([examples/fleet.yaml](examples/fleet.yaml)):
+
+```yaml
+agents:
+  - id: btc-momentum-01
+    mandate: mandate.yaml      # optional; the defaults apply without it
+  - id: btc-momentum-02        # paper account defaults to tav-btc-momentum-02
+```
+
+```sh
+tav serve --fleet fleet.yaml                      # logs go to data/fleet/<agent id>.db
+tav scenario F1 --agent-id btc-momentum-01        # faults and scenarios name the agent
+```
+
+Each agent's SDK calls carry its `agent_id`, and a plain MCP client uses `http://127.0.0.1:8787/mcp/<agent id>`
+(just `/mcp` when only one agent is watched). `/api/status` and `/api/telemetry` return every agent, or one with
+`?agent=<id>`.
 
 ## Watch your own agent
 

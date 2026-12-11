@@ -1,0 +1,6 @@
+<nav class="days" aria-label="Day">
+{% for d in days %}
+  <a class="day {% if d.date == day %}here{% endif %}{% if d.alerts %} hot{% endif %}{% if not d.events %} quiet{% endif %}" href="?day={{ d.date }}{% if extra %}&{{ extra }}{% endif %}"
+     title="{{ d.events }} events, {{ d.alerts }} alerts"><b>{{ d.day }}</b><span>{{ d.weekday }}</span></a>
+{% endfor %}
+</nav>

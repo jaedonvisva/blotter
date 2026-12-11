@@ -1,16 +1,9 @@
-"""What the agent did, in order: decisions, beliefs, reads, orders and what came back. Derived from the log."""
+"""What the agent did, as a trace: each decision with what came before and after it. Derived from the log."""
 from __future__ import annotations
 
 from .events import Event, parse_ts
 from .present import Describer
 
-FILTERS = {
-    "all": None,
-    "decisions": {"Decision", "Belief"},
-    "orders": {"Order", "Venue"},
-    "reads": {"Read"},
-    "alerts": {"Alert", "Fault"},
-}
 COLLAPSE = {"Decision", "Belief", "Read"}
 
 
@@ -57,10 +50,59 @@ def _make(e: Event, kind: str, text: str, note: str) -> dict:
             "source": source, "kind": kind, "text": text, "note": note, "count": 1}
 
 
-def agent_activity(events: list[Event], max_age: float = 30) -> list[dict]:
-    """Oldest first. Runs of identical decisions, beliefs or reads become one row with a count."""
+# -- the log read as a trace: each decision with the reads before it and what came after -----------------
+
+NO_DECISION = "Orders sent with no decision logged"
+SHOWS = {"all", "trades", "holds", "alerts"}
+
+
+def _line(row: dict) -> dict:
+    return {k: row[k] for k in ("kind", "text", "note", "source", "time", "last_time", "count")}
+
+
+def _add(block: dict, row: dict) -> None:
+    last = block["lines"][-1] if block["lines"] else None
+    if last and row["kind"] in COLLAPSE and (last["kind"], last["text"]) == (row["kind"], row["text"]):
+        last["count"] += 1
+        last["last_time"] = row["time"]
+    else:
+        block["lines"].append(_line(row))
+    block["last_seq"], block["last_time"] = row["seq"], row["time"]
+    block["alerts"] = sum(l["kind"].startswith("Alert") for l in block["lines"])
+    block["has_order"] = any(l["kind"] == "Order" for l in block["lines"])
+
+
+def _block(title: str, row: dict, why: str = "", decision_id: str | None = None, age: float | None = None,
+           stale: bool = False) -> dict:
+    return {"title": title, "why": why, "decision_id": decision_id, "time": row["time"], "last_time": row["time"],
+            "first_seq": row["seq"], "last_seq": row["seq"], "count": 1, "lines": [], "alerts": 0, "has_order": False,
+            "age": age, "stale": stale, "tone": "note"}
+
+
+def _decision_title(e: Event, d: Describer) -> str:
+    size = e.payload.get("size_btc") or 0
+    action = str(e.payload["action"]).capitalize()
+    return f"{action} {d.text(e).split(':')[0].split(' ', 1)[1]}" if size else action
+
+
+def trace(events: list[Event], max_age: float = 30) -> list[dict]:
+    """Oldest first. One block per decision, holding the reads before it, its orders, the exchange's replies,
+    the agent's beliefs and any alerts that fired while it was the latest decision."""
     d = Describer(events)
-    rows: list[dict] = []
+    blocks: list[dict] = []
+    by_decision: dict[str, dict] = {}
+    by_order: dict[str, dict] = {}
+    pending: list[dict] = []
+    current: dict | None = None
+
+    def start(block: dict) -> dict:
+        nonlocal pending
+        blocks.append(block)
+        for read in pending:
+            _add(block, read)
+        pending = []
+        return block
+
     for e in events:
         if e.type == "position_snapshot":
             d.price = e.payload["price"]
@@ -68,17 +110,65 @@ def agent_activity(events: list[Event], max_age: float = 30) -> list[dict]:
         row = _row(d, e, max_age)
         if row is None:
             continue
-        prev = rows[-1] if rows else None
-        if prev and row["kind"] in COLLAPSE and (prev["kind"], prev["text"]) == (row["kind"], row["text"]):
-            prev["count"] += 1
-            prev["last_time"] = row["time"]
-            if "stale" in row["note"] or not prev["note"]:
-                prev["note"] = row["note"]
+        if e.type == "tool_call":
+            pending.append(row)
+        elif e.type == "decision":
+            age = data_age(e)
+            current = start(_block(_decision_title(e, d), row, e.payload.get("why", ""), e.decision_id, age,
+                                   age is not None and age >= max_age))
+            by_decision[e.decision_id] = current
+        elif e.type == "fault_injected":
+            current = start(_block(f"Fault {e.payload['scenario']} injected", row))
+            current["tone"] = "system"
+            _add(current, row)
+        else:
+            if e.type == "order_intent":
+                # The proxy links an order to the latest decision when the agent names none; that is not the agent's doing.
+                target = None if e.payload.get("decision_inferred") else by_decision.get(e.decision_id)
+                if target is None:
+                    if current and current["title"] == NO_DECISION:
+                        target = current
+                    else:
+                        target = start(_block(NO_DECISION, row))
+                        current = target
+                by_order[e.client_order_id] = target
+            elif e.client_order_id in by_order:
+                target = by_order[e.client_order_id]
+            else:
+                target = current or start(_block("Before the first decision", row))
+                current = current or target
+            _add(target, row)
+    for read in pending:
+        _add(current or start(_block("Reads", read)), read)
+    return _finish(blocks)
+
+
+def _finish(blocks: list[dict]) -> list[dict]:
+    merged: list[dict] = []
+    for b in blocks:
+        prev = merged[-1] if merged else None
+        quiet = lambda x: x["title"] == "Hold" and not x["has_order"] and not x["alerts"]  # noqa: E731
+        if prev and quiet(prev) and quiet(b) and prev["why"] == b["why"]:
+            prev["count"] += b["count"]
+            prev["last_time"], prev["last_seq"] = b["last_time"], b["last_seq"]
+            prev["stale"] = prev["stale"] or b["stale"]
+            prev["age"] = max(a for a in (prev["age"], b["age"]) if a is not None) if \
+                (prev["age"] is not None or b["age"] is not None) else None
             continue
-        rows.append(row)
-    return rows
+        merged.append(b)
+    for b in merged:
+        b["tone"] = "alert" if b["alerts"] else "trade" if b["has_order"] else \
+            "system" if b["tone"] == "system" else "hold" if b["title"] == "Hold" else "note"
+        if b["title"] == NO_DECISION and not b["alerts"]:
+            b["tone"] = "alert" if b["has_order"] else b["tone"]
+    return merged
 
 
-def filter_rows(rows: list[dict], show: str) -> list[dict]:
-    wanted = FILTERS[show]
-    return rows if wanted is None else [r for r in rows if r["kind"].split(" (")[0] in wanted]
+def filter_blocks(blocks: list[dict], show: str, q: str) -> list[dict]:
+    if show not in SHOWS:
+        raise KeyError(show)
+    needle = q.strip().lower()
+    keep = {"all": lambda b: True, "trades": lambda b: b["has_order"], "holds": lambda b: b["tone"] == "hold",
+            "alerts": lambda b: b["alerts"] > 0}[show]
+    return [b for b in blocks if keep(b) and (not needle or needle in " ".join(
+        [b["title"], b["why"], *(l["text"] for l in b["lines"])]).lower())]

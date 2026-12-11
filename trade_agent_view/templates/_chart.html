@@ -1,0 +1,21 @@
+<div class="tile flush">
+{% if not chart %}
+  <div class="empty">No activity on this day.</div>
+{% else %}
+  <div class="chart"><svg viewBox="0 0 {{ chart.width }} {{ chart.height }}" role="img" aria-label="Position value over the day against the exposure cap">
+    <defs><linearGradient id="fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a371f7" stop-opacity=".55"/><stop offset="1" stop-color="#a371f7" stop-opacity=".03"/></linearGradient></defs>
+    {% for l in chart.y_labels %}
+      <line x1="{{ chart.left }}" x2="{{ chart.right }}" y1="{{ l.y }}" y2="{{ l.y }}" stroke="rgba(255,255,255,.06)"/>
+      <text x="{{ chart.left - 10 }}" y="{{ l.y + 4 }}" text-anchor="end">{{ l.text }}</text>
+    {% endfor %}
+    <path d="{{ chart.area }}" fill="url(#fill)"/>
+    <path d="{{ chart.line }}" fill="none" stroke="#a371f7" stroke-width="2.2" stroke-linejoin="round"/>
+    <line x1="{{ chart.left }}" x2="{{ chart.right }}" y1="{{ chart.cap_y }}" y2="{{ chart.cap_y }}" stroke="#f4c542" stroke-width="1.6" stroke-dasharray="6 6"/>
+    <text x="{{ chart.right }}" y="{{ chart.cap_y - 6 }}" text-anchor="end" style="fill:#f4c542">cap {{ chart.cap_label }}</text>
+    {% for x in chart.order_marks %}<rect x="{{ x - 1 }}" y="{{ chart.floor_y - 9 }}" width="2" height="9" fill="#e6d6ff" opacity=".7"/>{% endfor %}
+    {% for x in chart.alert_marks %}<rect x="{{ x - 1.5 }}" y="{{ chart.floor_y - 30 }}" width="3" height="30" rx="1.5" fill="#ff5572"/>{% endfor %}
+    {% for l in chart.x_labels %}<text x="{{ l.x }}" y="{{ chart.floor_y + 22 }}" text-anchor="{{ 'start' if loop.first else 'end' if loop.last else 'middle' }}">{{ l.text }}</text>{% endfor %}
+  </svg></div>
+  <div class="legend"><span><i></i>position value</span><span><i class="cap"></i>exposure cap</span><span><i class="alert"></i>alert</span><span>white ticks: orders sent (UTC)</span></div>
+{% endif %}
+</div>

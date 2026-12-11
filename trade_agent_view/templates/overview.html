@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block head %}<meta http-equiv="refresh" content="5">{% endblock %}
+{% block body %}
+<div class="split">
+  <div class="col">
+    <section>
+      <h1>Statistics</h1>
+      <p class="muted" style="margin:4px 0 16px">Position value across all agents against their combined exposure cap</p>
+      {% include "_days.html" %}
+    </section>
+    {% include "_chart.html" %}
+    <section>
+      <h2>Agents</h2>
+      <div class="cards">
+      {% for c in cards %}
+        <a class="card" href="/agents/{{ c.id }}">
+          <header>
+            <span class="avatar">{{ c.initials }}</span>
+            <div class="who"><h3>{{ c.id }}</h3>
+              <span class="tag {{ c.state }}">{{ {"ok":"Healthy","alerting":"Alerting","waiting":"Waiting","silent":"Silent","down":"Down"}[c.state] }}</span>
+              {% if c.fault %}<span class="tag high">Fault {{ c.fault }}</span>{% endif %}</div>
+          </header>
+          <div class="facts">
+            <div><b>${{ "{:,.0f}".format(c.position_usd) }}</b>position</div>
+            <div><b>{{ c.orders_sent }}</b>orders</div>
+            <div {% if c.alerts %}class="bad"{% endif %}><b>{{ c.alerts }}</b>alerts</div>
+          </div>
+          <div class="dots" title="Latest activity: purple decisions, yellow orders, red rings alerts">
+            {% for d in c.dots %}<i class="{{ d.kind }}"></i>{% else %}<span class="muted">No activity yet</span>{% endfor %}
+          </div>
+          <div class="meter {% if c.position_usd > c.exposure_cap * 0.8 %}hot{% endif %}"><i style="width:{{ [100, (c.position_usd / c.exposure_cap * 100) if c.exposure_cap else 0]|min|round(1) }}%"></i></div>
+          <footer><span>${{ "{:,.0f}".format(c.position_usd) }} of ${{ "{:,.0f}".format(c.exposure_cap) }} cap</span>
+            <span>{% if c.problem %}<span class="problem">{{ c.problem }}</span>{% elif c.last_seen %}last word {{ c.last_seen }}{% endif %}</span></footer>
+        </a>
+      {% endfor %}
+      </div>
+    </section>
+  </div>
+  <div class="col">
+    <section>
+      <h2>Needs attention</h2>
+      <div class="stack">
+      {% for i in attention %}
+        <a class="row" href="{{ i.link }}">
+          <span class="tag {{ i.severity }}" style="padding:0 7px"></span>
+          <div class="t"><b>{{ i.summary }}</b><span>{{ i.agent }} · {{ i.root_cause }}</span></div>
+          <span class="chip plain">{{ i.alerts }}</span>
+        </a>
+      {% else %}
+        <div class="row muted">Nothing needs attention.</div>
+      {% endfor %}
+      </div>
+    </section>
+    {% if quiet %}
+    <section>
+      <h2>Not reporting</h2>
+      <div class="stack">
+      {% for c in quiet %}
+        <a class="row" href="/agents/{{ c.id }}"><span class="avatar">{{ c.initials }}</span>
+          <div class="t"><b>{{ c.id }}</b><span>{{ c.problem }}</span></div>
+          <span class="tag {{ c.state }}">{{ c.state|capitalize }}</span></a>
+      {% endfor %}
+      </div>
+    </section>
+    {% endif %}
+    {% if gaps %}
+    <section>
+      <h2>Gaps in watching</h2>
+      <div class="stack">{% for g in gaps %}<div class="row"><div class="t"><span style="white-space:normal">{{ g }}</span></div></div>{% endfor %}</div>
+    </section>
+    {% endif %}
+    <div class="hero"><b>${{ "{:,.0f}".format(totals.position) }}</b><span>held across {{ total }} agent{{ "s" if total != 1 }}, of ${{ "{:,.0f}".format(totals.cap) }} allowed<br>{{ totals.orders }} orders sent · {{ totals.alerts }} alerts</span></div>
+  </div>
+</div>
+{% endblock %}

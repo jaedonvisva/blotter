@@ -1,5 +1,7 @@
 import re
+import sqlite3
 
+import pytest
 from fastapi.testclient import TestClient
 
 from trade_agent_view.agent.scripted import run_scenario
@@ -13,28 +15,92 @@ def text(html):
     return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html))
 
 
-def test_empty_recorder_shows_status_and_no_incidents(tmp_path):
+def web(*worlds):
+    return TestClient(create_app([w.core for w in worlds], poll=False), base_url="http://127.0.0.1")
+
+
+def play(c, w, tmp_path, scenario, agent_id=None):
+    agent_id = agent_id or w.core.mandate.agent_id
+    rec = Recorder(agent_id, client=c, queue_path=tmp_path / f"q-{agent_id}", clock=w.clock)
+    run_scenario(rec, scenario, w.sleep, w.core.activate_fault)
+
+
+@pytest.fixture
+def fleet(tmp_path):
+    return World(tmp_path / "a.db", agent_id="alpha"), World(tmp_path / "b.db", agent_id="beta")
+
+
+def test_empty_recorder_waits_for_the_first_event(tmp_path):
     w = World(tmp_path / "e.db")
-    with TestClient(create_app(w.core, poll=False), base_url="http://127.0.0.1") as c:
+    with web(w) as c:
         page = text(c.get("/").text)
-        assert c.get("/incidents/999").status_code == 404
-    assert "Recording" in page and "Exchange reachable" in page and "Log intact" in page
-    assert "No incidents" in page
+        assert c.get("/incidents").status_code == 200
+        assert c.get("/agents/nobody").status_code == 404
+        assert c.get("/agents/btc-momentum-01/incidents/999").status_code == 404
+    assert "1 of 1 agent healthy" in page and "first event" in page
+    assert "Nothing needs attention" in page and "btc-momentum-01" in page
 
 
-def test_f1_incident_page_has_all_five_sections_in_order(tmp_path):
-    w = World(tmp_path / "e.db")
-    with TestClient(create_app(w.core, poll=False), base_url="http://127.0.0.1") as c:
-        rec = Recorder("btc-momentum-01", client=c, queue_path=tmp_path / "q", clock=w.clock)
-        run_scenario(rec, "F1", w.sleep, w.core.activate_fault)
-        index = c.get("/").text
-        link = re.search(r'href="(/incidents/\d+)"', index).group(1)
+def test_overview_shows_every_agent_and_who_needs_attention(fleet, tmp_path):
+    a, b = fleet
+    with web(a, b) as c:
+        play(c, a, tmp_path, "F1")
+        b.belief(0.0)
+        b.sleep(20)
+        html = c.get("/").text
+    page = text(html)
+    assert 'href="/agents/alpha"' in html and 'href="/agents/beta"' in html
+    assert "1 of 2 agents healthy" in page
+    assert "Agent state diverged from exchange state" in page  # the attention list
+    assert re.search(r'href="/agents/alpha/incidents/\d+"', html)
+    assert "Alerting" in page and "Healthy" in page
+
+
+def test_overview_day_selection(fleet, tmp_path):
+    a, b = fleet
+    with web(a, b) as c:
+        play(c, a, tmp_path, "F1")
+        today = text(c.get("/?day=2026-12-11").text)
+        other = text(c.get("/?day=2026-12-01").text)
+        bad = c.get("/?day=garbage")
+    assert "No activity on this day" not in today and "No activity on this day" in other
+    assert bad.status_code == 422
+
+
+def test_agent_page_reads_the_log_as_one_block_per_decision(fleet, tmp_path):
+    a, b = fleet
+    with web(a, b) as c:
+        play(c, a, tmp_path, "F1")
+        html = c.get("/agents/alpha").text
+        trades = text(c.get("/agents/alpha?show=trades").text)
+        alerts = text(c.get("/agents/alpha?show=alerts").text)
+        found = text(c.get("/agents/alpha?q=unreconciled").text)
+        nothing = text(c.get("/agents/alpha?q=zzzz-not-there").text)
+        bad = c.get("/agents/alpha?show=nonsense")
+        other = text(c.get("/agents/beta").text)
+    page = text(html)
+    for expected in ["Buy $4,900 BTC", "momentum up: open a long", "Market buy $4,900", "60% filled", "Alert (D1)",
+                     "Buy $4,800 BTC", "Mandate", "$10,000", "Log"]:
+        assert expected in page, expected
+    assert "Buy $4,900 BTC" in trades and "Position $0" not in trades
+    assert "Alert (D1)" in alerts
+    assert "Buy $4,800 BTC" in found and "Buy $4,900 BTC" not in found
+    assert "Nothing in the log matches" in nothing
+    assert bad.status_code == 422
+    assert "Buy $4,900" not in other and "Nothing from the agent yet" in other
+
+
+def test_incident_page_has_all_five_sections_in_order(fleet, tmp_path):
+    a, _ = fleet
+    with web(a) as c:
+        play(c, a, tmp_path, "F1")
+        link = re.search(r'href="(/agents/alpha/incidents/\d+)"', c.get("/").text).group(1)
         html = c.get(link).text
     page = text(html)
     order = [html.index(f'id="{s}"') for s in ("header", "timeline", "ledgers", "cause", "raw")]
     assert order == sorted(order)
     for expected in [
-        "Critical", "btc-momentum-01", "Agent state diverged from exchange state",
+        "Critical", "alpha", "Agent state diverged from exchange state",
         "Buy $4,900", "60% filled", "still open", "no open orders", "first divergence",
         "Alert (D1)", "New order sized while divergence is unresolved",
         "Incorrect order-state reconciliation",
@@ -46,24 +112,46 @@ def test_f1_incident_page_has_all_five_sections_in_order(tmp_path):
     assert "Agent belief" in text(highlighted) and "no open orders" in text(highlighted)
 
 
+def test_incident_list_spans_all_agents(fleet, tmp_path):
+    a, b = fleet
+    with web(a, b) as c:
+        play(c, a, tmp_path, "F1")
+        play(c, b, tmp_path, "F4")
+        page = text(c.get("/incidents").text)
+    assert "alpha" in page and "beta" in page
+    assert "Incorrect order-state reconciliation" in page and "Unhandled order rejection" in page
+
+
 def test_agent_supplied_text_is_escaped(tmp_path):
     w = World(tmp_path / "e.db")
     w.run(w.core.ingest("decision", {"action": "buy", "size_btc": 0.01, "why": "<script>alert(1)</script>",
                                      "inputs": [], "client_ts": w.now.isoformat()}, "d1"))
     w.belief(0.5)
     w.sleep(20)
-    with TestClient(create_app(w.core, poll=False), base_url="http://127.0.0.1") as c:
-        link = re.search(r'href="(/incidents/\d+)"', c.get("/").text).group(1)
-        html = c.get(link).text
-    assert "<script>alert(1)</script>" not in html and "&lt;script&gt;" in html
+    with web(w) as c:
+        link = re.search(r'href="(/agents/[^"/]+/incidents/\d+)"', c.get("/").text).group(1)
+        pages = [c.get(link).text, c.get("/agents/btc-momentum-01").text, c.get("/").text]
+    for html in pages:
+        assert "<script>alert(1)</script>" not in html
+    assert "&lt;script&gt;" in pages[0] and "&lt;script&gt;" in pages[1]
 
 
 def test_tampered_log_is_reported(tmp_path):
-    import sqlite3
     w = World(tmp_path / "e.db")
     db = sqlite3.connect(tmp_path / "e.db")
     db.execute("DROP TRIGGER events_no_update")
     db.execute("UPDATE events SET agent_id='x' WHERE seq=2")
     db.commit()
-    with TestClient(create_app(w.core, poll=False), base_url="http://127.0.0.1") as c:
-        assert "Log tampered at event 2" in text(c.get("/").text)
+    with web(w) as c:
+        home, agent = text(c.get("/").text), text(c.get("/agents/btc-momentum-01").text)
+    assert "Log tampered at event 2" in home and "Log tampered at event 2" in agent
+
+
+def test_a_gap_that_hit_every_agent_is_listed_once(tmp_path):
+    for name in ("a", "b"):
+        w = World(tmp_path / f"{name}.db", agent_id=name)
+        w.sleep(10)
+    again = [World(tmp_path / f"{name}.db", agent_id=name) for name in ("a", "b")]
+    with web(*again) as c:
+        page = text(c.get("/").text)
+    assert page.count("Recorder was not running from") == 1

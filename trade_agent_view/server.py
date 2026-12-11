@@ -166,7 +166,7 @@ def create_app(cores: RecorderCore | list[RecorderCore], poll: bool = True) -> F
             return {"agents": {i: summarize(c.store.read()) for i, c in fleet.items()}}
         return summarize(pick(agent).store.read())
 
-    app.include_router(web_router(cores[0]))
+    app.include_router(web_router(fleet))
     for m in mcp_apps:
         app.router.routes.extend(m.routes)
     return app
