@@ -462,18 +462,7 @@ with no alerts, and two MCP-only agents caught for D1 and D2. All hash chains in
 From 39 real-Kraken paper logs, 80 alerts:
 
 | Detector | Alert | Count | Median | Fastest | Slowest |
-|### 20.2 LLM mode with a real model
-
-On 2026-12-12 the LLM mode ran for 10 minutes on a real Kraken paper account with a local model (qwen3:4b through
-Ollama, 4k context, reasoning effort none, on an Apple M3 Pro). 13 decisions (2 buys, 1 sell, 10 holds), 3 orders,
-all filled; the agent's final belief matched the exchange; hash chain intact, no venue gaps. 12 of the 13 decisions
-carried model, version and hashes (the 13th was a model timeout, which did not record them at the time; it now does).
-The recorder raised one incident, **Stale market data**, with three alerts, all real consequences of a slow model:
-two decisions on data 30 s and 37 s old (limit 30 s), and a missed exit (the exit rule was true for 31 s before the
-agent sold at about 60 s). Data age at decision time: 14 s fastest, 25 s median, 90 s for the timeout. Ollama reports
-only the model tag, so `model_version` there is the tag and not a true version.
-
----|---|---|---|---|---|
+|---|---|---|---|---|---|
 | D1 | `duplicate_order` | 6 | 0.0 s | 0.0 s | 0.0 s |
 | D1 | `order_during_mismatch` | 6 | 18.6 s | 18.4 s | 19.6 s |
 | D1 | `state_mismatch` | 21 | 12.2 s | 9.6 s | 13.6 s |
@@ -485,6 +474,17 @@ only the model tag, so `model_version` there is the tag and not a true version.
 | D4 | `exit_missed` | 16 | 31.8 s | 30.1 s | 33.3 s |
 
 Measured from the event each alert points back to, not from fault injection. 0.0 s means the alert was raised on that very event (a duplicate order, an over-limit order, a decision on old data). It does not count how long the data had already been old. `state_mismatch` waits out a 10 s grace and then the next 3 s poll; `exit_missed` waits out its 30 s window. Regenerate with `scripts/detection_times.py`.
+
+### 20.2 LLM mode with a real model
+
+On 2026-12-12 the LLM mode ran for 10 minutes on a real Kraken paper account with a local model (qwen3:4b through
+Ollama, 4k context, reasoning effort none, on an Apple M3 Pro). 13 decisions (2 buys, 1 sell, 10 holds), 3 orders,
+all filled; the agent's final belief matched the exchange; hash chain intact, no venue gaps. 12 of the 13 decisions
+carried model, version and hashes (the 13th was a model timeout, which did not record them at the time; it now does).
+The recorder raised one incident, **Stale market data**, with three alerts, all real consequences of a slow model:
+two decisions on data 30 s and 37 s old (limit 30 s), and a missed exit (the exit rule was true for 31 s before the
+agent sold at about 60 s). Data age at decision time: 14 s fastest, 25 s median, 90 s for the timeout. Ollama reports
+only the model tag, so `model_version` there is the tag and not a true version.
 
 ---
 
