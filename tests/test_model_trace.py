@@ -104,3 +104,19 @@ def test_trace_blocks_and_the_right_now_panel_carry_the_model(w, tmp_path):
                               "prompt": sha("SECRET PROMPT TEXT")[:10], "response": sha('{"action":"buy"}')[:10]}
     panel = now_panel(ev, w.core.mandate, w.core.clock(), agent_card(w.core, ev, w.core.incidents()))
     assert panel["last_decision"]["model"] == "claude-test 2026-12-01"
+
+
+def test_llm_timeout_and_reasoning_effort_can_be_set_for_slow_local_models():
+    seen = []
+
+    def model(request):
+        seen.append((json.loads(request.content), request.extensions["timeout"]["read"]))
+        return httpx.Response(200, json={"choices": [{"message": {"tool_calls": [{"function": {
+            "name": "trade", "arguments": json.dumps({"action": "hold", "usd": 0, "why": "x"})}}]}}]})
+
+    obs = {"price": 1, "momentum_5m": 0, "position_btc": 0, "cash_usd": 0, "limits": {}}
+    llm_decide("http://m.test/v1", "m", "", transport=httpx.MockTransport(model))(obs)
+    llm_decide("http://m.test/v1", "m", "", transport=httpx.MockTransport(model), timeout=90,
+               reasoning_effort="none")(obs)
+    assert seen[0][1] == 25 and "reasoning_effort" not in seen[0][0]  # unchanged by default
+    assert seen[1][1] == 90 and seen[1][0]["reasoning_effort"] == "none"

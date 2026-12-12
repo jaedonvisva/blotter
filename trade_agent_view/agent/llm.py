@@ -24,8 +24,11 @@ TOOL = {"type": "function", "function": {
         "why": {"type": "string"}}}}}
 
 
-def llm_decide(base_url: str, model: str, api_key: str, transport: httpx.BaseTransport | None = None):
-    client = httpx.Client(base_url=base_url.rstrip("/") + "/", timeout=25, transport=transport,
+def llm_decide(base_url: str, model: str, api_key: str, transport: httpx.BaseTransport | None = None,
+               timeout: float = 25, reasoning_effort: str | None = None):
+    """`timeout` and `reasoning_effort` are for slow or local models. A decision that takes longer than the mandate's
+    input age limit will, correctly, be flagged as made on stale data."""
+    client = httpx.Client(base_url=base_url.rstrip("/") + "/", timeout=timeout, transport=transport,
                           headers={"Authorization": f"Bearer {api_key}"} if api_key else {})
 
     def decide(obs: dict) -> Decision:
@@ -34,7 +37,9 @@ def llm_decide(base_url: str, model: str, api_key: str, transport: httpx.BaseTra
         messages = [{"role": "system", "content": MANDATE.format(**limits)},
                     {"role": "user", "content": json.dumps(state)}]
         try:
-            response = client.post("chat/completions", json={"model": model, "tools": [TOOL], "messages": messages})
+            extra = {"reasoning_effort": reasoning_effort} if reasoning_effort else {}
+            response = client.post("chat/completions",
+                                   json={"model": model, "tools": [TOOL], "messages": messages, **extra})
             response.raise_for_status()
             body = response.json()
             call = body["choices"][0]["message"]["tool_calls"][0]

@@ -124,7 +124,9 @@ def agent(args) -> int:
         if not base or not model:
             print("set TAV_LLM_BASE_URL and TAV_LLM_MODEL (and TAV_LLM_API_KEY if needed)", file=sys.stderr)
             return 2
-        decide = llm_decide(base, model, os.environ.get("TAV_LLM_API_KEY", ""))
+        decide = llm_decide(base, model, os.environ.get("TAV_LLM_API_KEY", ""),
+                            timeout=float(os.environ.get("TAV_LLM_TIMEOUT", 25)),
+                            reasoning_effort=os.environ.get("TAV_LLM_REASONING_EFFORT") or None)
     bot = MomentumAgent(Recorder(args.agent_id, url=args.url), decide)
     end = time.monotonic() + args.duration if args.duration else None
     while end is None or time.monotonic() < end:
