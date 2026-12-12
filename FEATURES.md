@@ -449,7 +449,7 @@ synthetic fleet of 3 agents with 60,000 events each (about 5 hours of busy agent
 | `scripts/bench_pages.py` | Time page requests on large synthetic logs |
 | `scripts/detection_times.py` | Tabulate seconds from divergence to alert across saved real-Kraken runs |
 
-**Test suite:** 208 automated tests (log store, venue, proxy, detectors, incidents, scenarios, behaviour checks,
+**Test suite:** 207 automated tests (log store, venue, proxy, detectors, incidents, scenarios, behaviour checks,
 fleets, SDK and server, CLI, page content, caching). Detectors are also covered by simulated long runs.
 
 **Last real-Kraken results** (see `docs/acceptance.md`, 2026-12-12): nine agents on real paper accounts, three at a
