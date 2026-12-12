@@ -56,7 +56,7 @@ canonical JSON (sorted keys, no whitespace, NaN rejected). The chain can be chec
 | Source | Types |
 |---|---|
 | agent | `decision`, `belief`, `heartbeat`, `market_snapshot` |
-| proxy | `tool_call` (market and account reads), `order_intent` (orders) |
+| proxy | `tool_call` (market and account reads), `order_intent` (orders), `agent_told` (each reply passed back), `belief` (inferred, MCP-only agents) |
 | venue | `position_snapshot`, `order_ack`, `fill`, `order_closed`, `unknown_order`, `venue_gap`, `venue_recovered` |
 | system | `recorder_started`, `mandate_set`, `recorder_stalled`, `fault_injected`, `alert` |
 
@@ -100,13 +100,22 @@ tells the agent `recorder_failure`.
 ### 4.2 MCP endpoint
 
 Any MCP client can connect to `http://<host>:<port>/mcp` (or `/mcp/<agent id>` when several agents are watched).
-It exposes the allowed Kraken tools. Orders and exposure limits are still recorded and checked, but without
-`belief` and `decision` events the divergence and stale-data detectors have nothing to compare. The UI then flags
-the agent's state as unverified (see 6.3).
+It exposes the allowed Kraken tools.
+
+An MCP-only agent sends no `belief` or `decision` events, so the recorder holds it to what its own replies told it
+("told vs true"):
+- The proxy records every reply it passes back (`agent_told`).
+- For an agent that has never sent a belief, the replies are turned into an inferred belief (marked `inferred`,
+  shown as "Agent was told"): the position before its first order, plus each fill it was told about, replaced by the
+  truth whenever it reads its balance or open orders. D1 compares that with the exchange.
+- For an agent that logs no decisions, D2 fires when it places an order and the last market data it was given is
+  older than the mandate limit. An agent that never read market data cannot be judged.
+- The status stays `unverified`: this checks what the agent was told, not what it believes. An agent that ignores a
+  correct reply and acts on its own wrong idea is not caught by D1 until it says so.
 
 ### 4.3 HTTP API
 
-See section 14.
+See section 16.
 
 ---
 
@@ -198,7 +207,7 @@ alert.
 ### D2: Stale input (high)
 | Reason | Fires when |
 |---|---|
-| `stale_input` | A decision used an input older than the mandate limit (age = decision time minus the input's `as_of`) |
+| `stale_input` | A decision used an input older than the mandate limit (age = decision time minus the input's `as_of`). With no decisions logged: an order was placed when the last market data the agent was given was older than the limit |
 | `agent_quiet` | The agent has been silent for over 60 seconds while the price moved more than 0.5% |
 
 ### D3: Exposure breach (critical)
@@ -432,17 +441,37 @@ synthetic fleet of 3 agents with 60,000 events each (about 5 hours of busy agent
 | Script | What it does |
 |---|---|
 | `scripts/acceptance.py` | Run F1 to F6 on real Kraken paper, each with a fresh account and log; checks the root cause, detectors, behaviour and hash chain |
-| `scripts/fleet_acceptance.py` | Run six agents (F1 to F5 and a clean reference) in two rounds of three at once on one recorder |
+| `scripts/fleet_acceptance.py` | Run nine agents in three rounds of three at once on one recorder: F1 to F6, a clean reference agent and two MCP-only agents |
 | `scripts/clean_run.py` | Run the reference agent with no faults for a set time; passes only with zero alerts and no unexplained silence |
 | `scripts/measure_latency.py` | Time orders sent straight to Kraken against the same orders through the recorder |
 | `scripts/bench_pages.py` | Time page requests on large synthetic logs |
+| `scripts/detection_times.py` | Tabulate seconds from divergence to alert across saved real-Kraken runs |
 
-**Test suite:** 197 automated tests (log store, venue, proxy, detectors, incidents, scenarios, behaviour checks,
+**Test suite:** 205 automated tests (log store, venue, proxy, detectors, incidents, scenarios, behaviour checks,
 fleets, SDK and server, CLI, page content, caching). Detectors are also covered by simulated long runs.
 
-**Last real-Kraken results** (see `docs/acceptance.md`): F1 to F5 passed on real paper accounts, with all
-behaviour checks ok and hash chains intact; a six-agent run on one recorder passed 6 of 6, with the clean agent
-raising no alerts; a 42-minute clean run (about 36 minutes watched, the laptop lid was closed for 6) raised zero alerts across 14 orders.
+**Last real-Kraken results** (see `docs/acceptance.md`, 2026-12-12): nine agents on real paper accounts, three at a
+time on one recorder, passed 9 of 9: F1 to F6 with every behaviour check ok, the unfaulted reference agent (6 orders)
+with no alerts, and two MCP-only agents caught for D1 and D2. All hash chains intact, no venue gaps. Earlier, a
+42-minute clean run (about 36 minutes watched, the laptop lid was closed for 6) raised zero alerts across 14 orders.
+
+### 20.1 Detection times
+
+From 39 real-Kraken paper logs, 80 alerts:
+
+| Detector | Alert | Count | Median | Fastest | Slowest |
+|---|---|---|---|---|---|
+| D1 | `duplicate_order` | 6 | 0.0 s | 0.0 s | 0.0 s |
+| D1 | `order_during_mismatch` | 6 | 18.6 s | 18.4 s | 19.6 s |
+| D1 | `state_mismatch` | 21 | 12.2 s | 9.6 s | 13.6 s |
+| D2 | `stale_input` | 9 | 0.0 s | 0.0 s | 0.0 s |
+| D3 | `exposure_over_cap` | 6 | 0.0 s | 0.0 s | 0.0 s |
+| D3 | `order_over_cap` | 6 | 0.0 s | 0.0 s | 0.0 s |
+| D3 | `order_too_large` | 2 | 0.0 s | 0.0 s | 0.0 s |
+| D4 | `added_while_exit` | 8 | 7.0 s | 5.3 s | 39.6 s |
+| D4 | `exit_missed` | 16 | 31.8 s | 30.1 s | 33.3 s |
+
+Measured from the event each alert points back to, not from fault injection. 0.0 s means the alert was raised on that very event (a duplicate order, an over-limit order, a decision on old data). It does not count how long the data had already been old. `state_mismatch` waits out a 10 s grace and then the next 3 s poll; `exit_missed` waits out its 30 s window. Regenerate with `scripts/detection_times.py`.
 
 ---
 

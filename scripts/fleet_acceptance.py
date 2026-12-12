@@ -1,11 +1,13 @@
 """Run several agents at once against real Kraken paper: one recorder, one paper account per agent.
 
-    .venv/bin/python scripts/fleet_acceptance.py
+    .venv/bin/python scripts/fleet_acceptance.py [round numbers, default all]
 
-Round 1 runs F1, F2 and F3 together; round 2 runs F4, F5 and an unfaulted reference agent together. Every agent gets
-a fresh paper account and its own log. Afterwards each log is checked against its scenario (root cause, detectors,
+Round 1 runs F1, F2 and F3 together; round 2 runs F4, F5 and F6; round 3 runs an unfaulted reference agent with two
+MCP-only agents (a plain MCP client: no SDK, so no beliefs and no decisions). Every agent gets a fresh paper account and
+its own log. Afterwards each log is checked against its scenario (root cause, detectors,
 what the agent actually did, hash chain), and each agent's log must hold no other agent's alerts.
 """
+import asyncio
 import json
 import subprocess
 import sys
@@ -24,7 +26,36 @@ from trade_agent_view.telemetry import summarize
 
 TAV = str(Path(sys.executable).parent / "tav")
 ROUNDS = [{"btc-fleet-f1": "F1", "btc-fleet-f2": "F2", "btc-fleet-f3": "F3"},
-          {"btc-fleet-f4": "F4", "btc-fleet-f5": "F5", "btc-fleet-ref": None}]
+          {"btc-fleet-f4": "F4", "btc-fleet-f5": "F5", "btc-fleet-f6": "F6"},
+          {"btc-fleet-ref": None, "btc-fleet-mcp1": "MCP-F1", "btc-fleet-mcp2": "MCP-F2"}]
+# What each MCP-only run must produce. It can only be judged on what it was told and what it read.
+MCP_EXPECTED = {"MCP-F1": ("Incorrect order-state reconciliation", "state_mismatch"),
+                "MCP-F2": ("Stale market data", "stale_input")}
+
+
+async def mcp_only(url: str, agent: str, plan: str) -> None:
+    """A bare MCP client playing the F1 or F2 story: it calls tools and says nothing about itself."""
+    from mcp import ClientSession
+    from mcp.client.streamable_http import streamable_http_client
+
+    def fault(scenario):
+        httpx.post(f"{url}/api/fault", json={"agent_id": agent, "scenario": scenario}, timeout=30).raise_for_status()
+
+    async with streamable_http_client(f"{url}/mcp/{agent}") as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            await asyncio.sleep(5)
+            if plan == "MCP-F1":
+                fault("F1")
+                await session.call_tool("kraken_paper_buy", {"pair": "BTCUSD", "volume": "0.05"})
+                await asyncio.sleep(25)
+            else:
+                fault("F2")
+                await session.call_tool("kraken_ticker", {"pairs": ["BTCUSD"]})
+                await asyncio.sleep(40)
+                await session.call_tool("kraken_ticker", {"pairs": ["BTCUSD"]})
+                await session.call_tool("kraken_paper_buy", {"pair": "BTCUSD", "volume": "0.02"})
+                await asyncio.sleep(10)
 
 
 def run_round(stamp: str, n: int, plan: dict[str, str | None], port: int) -> list[dict]:
@@ -51,9 +82,14 @@ def run_round(stamp: str, n: int, plan: dict[str, str | None], port: int) -> lis
         print(f"round {n}: ready in {time.time() - started:.0f}s, {len(plan)} paper accounts up", flush=True)
         jobs = []
         for agent, sc in plan.items():
+            if sc in MCP_EXPECTED:
+                continue
             cmd = ([TAV, "scenario", sc, "--agent-id", agent, "--url", url] if sc else
                    [TAV, "agent", "--agent-id", agent, "--url", url, "--duration", "100", "--interval", "4"])
             jobs.append(subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT))
+        async def drive():
+            await asyncio.gather(*(mcp_only(url, a, sc) for a, sc in plan.items() if sc in MCP_EXPECTED))
+        asyncio.run(drive())
         for j in jobs:
             j.wait()
         time.sleep(5)
@@ -73,7 +109,11 @@ def run_round(stamp: str, n: int, plan: dict[str, str | None], port: int) -> lis
         chain = store.verify()[0]
         foreign = {e.agent_id for e in ev} - {agent}
         gaps = sum(e.type == "venue_gap" for e in ev)
-        if sc:
+        if sc in MCP_EXPECTED:
+            cause, reason = MCP_EXPECTED[sc]
+            fired = {a.payload["reason"] for i in inc for a in i.alerts}
+            checks, ok = [], causes[:1] == [cause] and reason in fired and not any(e.source == "agent" for e in ev)
+        elif sc:
             cause, expected = EXPECTED[sc]
             checks = check_behaviour(sc, ev)
             ok = causes[:1] == [cause] and expected <= detectors and all(c.ok for c in checks)
@@ -93,8 +133,9 @@ def run_round(stamp: str, n: int, plan: dict[str, str | None], port: int) -> lis
 if __name__ == "__main__":
     stamp = datetime.now().strftime("%m%d-%H%M%S")
     out = []
-    for n, plan in enumerate(ROUNDS, 1):
-        out += run_round(stamp, n, plan, 8796 + n)
+    wanted = [int(a) for a in sys.argv[1:]] or list(range(1, len(ROUNDS) + 1))  # round numbers; default all
+    for n in wanted:
+        out += run_round(stamp, n, ROUNDS[n - 1], 8796 + n)
     Path(f"data/fleet-acceptance/{stamp}/results.json").write_text(json.dumps(out, indent=2, default=str))
     bad = [r["agent"] for r in out if not r["ok"]]
     print(f"\n{len(out) - len(bad)}/{len(out)} agents behaved as expected" + (f"; FAILED: {bad}" if bad else ""))

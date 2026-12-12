@@ -96,10 +96,10 @@ See [examples/my_agent.py](examples/my_agent.py). The SDK has no LLM dependency.
 If the recorder is unreachable, logging calls queue to disk and resend later, and
 `call_tool` raises `RecorderUnavailable`: no order goes out unrecorded.
 
-An off-the-shelf MCP client can point at `http://127.0.0.1:8787/mcp` instead. Orders and
-exposure limits are still checked, but without `belief` and `decision` calls the
-divergence and stale-data detectors have nothing to compare, and the page says
-"agent state unverified".
+An off-the-shelf MCP client can point at `http://127.0.0.1:8787/mcp` instead. It sends no `belief` or `decision`
+calls, so the recorder holds it to what its own replies told it: D1 compares the position those replies add up to
+with the exchange, and D2 fires when it orders on market data older than the limit. The status stays "unverified",
+because that checks what the agent was told, not what it believes. Use the SDK to check the latter.
 
 ## The mandate
 

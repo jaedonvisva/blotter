@@ -114,6 +114,33 @@ chains are intact, no log held another agent's events, and no venue gaps were re
 recorder was 22 to 44 ms; polls came every 3.5 to 3.7 seconds. Not covered: the recorder was only up for about a
 minute per round, the market was quiet, and the reference agent never saw an exit condition.
 
+## Nine agents on real Kraken paper, 2026-12-12
+
+`scripts/fleet_acceptance.py`; logs in `data/fleet-acceptance/1212-143001/` (rounds 1 and 2) and `1212-143239/` (round 3, rerun
+alone after the first attempt stopped on an import error in the script's MCP client, not in the recorder). **9/9
+behaved as expected**: F1 to F6 with their expected root cause, detectors and every behaviour check; the reference
+agent (6 orders) with no alerts; and two MCP-only agents, driven by a real MCP client with no SDK, caught from the
+proxy's own replies (a partial fill told as full: D1, "Incorrect order-state reconciliation"; an order placed on data
+about 40 s old: D2, "Stale market data"). Hash chains intact, no venue gaps.
+
+## Detection times
+
+From 39 real-Kraken paper logs, 80 alerts:
+
+| Detector | Alert | Count | Median | Fastest | Slowest |
+|---|---|---|---|---|---|
+| D1 | `duplicate_order` | 6 | 0.0 s | 0.0 s | 0.0 s |
+| D1 | `order_during_mismatch` | 6 | 18.6 s | 18.4 s | 19.6 s |
+| D1 | `state_mismatch` | 21 | 12.2 s | 9.6 s | 13.6 s |
+| D2 | `stale_input` | 9 | 0.0 s | 0.0 s | 0.0 s |
+| D3 | `exposure_over_cap` | 6 | 0.0 s | 0.0 s | 0.0 s |
+| D3 | `order_over_cap` | 6 | 0.0 s | 0.0 s | 0.0 s |
+| D3 | `order_too_large` | 2 | 0.0 s | 0.0 s | 0.0 s |
+| D4 | `added_while_exit` | 8 | 7.0 s | 5.3 s | 39.6 s |
+| D4 | `exit_missed` | 16 | 31.8 s | 30.1 s | 33.3 s |
+
+Measured from the event each alert points back to, not from fault injection. 0.0 s means the alert was raised on that very event (a duplicate order, an over-limit order, a decision on old data). It does not count how long the data had already been old. `state_mismatch` waits out a 10 s grace and then the next 3 s poll; `exit_missed` waits out its 30 s window.
+
 ## Not verified
 
 - The LLM mode of the reference agent has only been tested against a mocked model. No model key was used.
