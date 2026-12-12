@@ -120,3 +120,15 @@ def test_llm_timeout_and_reasoning_effort_can_be_set_for_slow_local_models():
                reasoning_effort="none")(obs)
     assert seen[0][1] == 25 and "reasoning_effort" not in seen[0][0]  # unchanged by default
     assert seen[1][1] == 90 and seen[1][0]["reasoning_effort"] == "none"
+
+
+def test_a_failed_model_call_still_says_which_model_and_what_it_was_asked(w, tmp_path):
+    def model(request):
+        raise httpx.ReadTimeout("too slow", request=request)
+
+    decide = llm_decide("http://model.test/v1", "slow-model", "", transport=httpx.MockTransport(model))
+    with TestClient(create_app(w.core, poll=False), base_url="http://127.0.0.1") as client:
+        MomentumAgent(rec_for(w, client, tmp_path), decide).step()
+    p = w.events("decision")[0].payload
+    assert p["action"] == "hold" and p["model"] == "slow-model" and len(p["prompt_hash"]) == 64
+    assert "response_hash" not in p and "model_version" not in p  # nothing came back to name or hash

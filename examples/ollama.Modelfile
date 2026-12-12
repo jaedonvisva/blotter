@@ -1,0 +1,4 @@
+# A local model for `tav agent --llm`. Ollama otherwise loads qwen3:4b with a 262k-token context (43 GB), which swaps.
+#   ollama pull qwen3:4b && ollama create qwen3-4b-4k -f examples/ollama.Modelfile
+FROM qwen3:4b
+PARAMETER num_ctx 4096

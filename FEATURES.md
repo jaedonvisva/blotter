@@ -67,7 +67,8 @@ decision to the exact model exchange without holding the prompt. The recorder re
 text of at most 200 characters, or a hash that is not 64 lowercase hex characters. The model fields appear on the
 agent page (each decision block and the Right now panel), in the raw log, and in telemetry (`decisions.by_model`).
 The LLM mode of the reference agent fills them in: the model it asked for, the version the endpoint reports, and
-hashes of the messages it sent and the tool-call arguments it received. A decision from an agent that sends no model
+hashes of the messages it sent and the tool-call arguments it received (a failed call records the model and prompt
+hash, with no response). A decision from an agent that sends no model
 fields simply has none.
 
 **Validation.** Agents may only send the four agent types. Malformed events are rejected with a reason: bad or
@@ -363,7 +364,8 @@ something other than the intended bug.
   reports a belief after every order.
 - **LLM mode** (`tav agent --llm`): decides with any model that has tool use, through an OpenAI-compatible chat
   endpoint (`TAV_LLM_BASE_URL`, `TAV_LLM_MODEL`, optional `TAV_LLM_API_KEY`). The model gets the mandate and
-  must call a single `trade` tool with action, USD size and reason.
+  must call a single `trade` tool with action, USD size and reason. `TAV_LLM_TIMEOUT` (25 s) and
+  `TAV_LLM_REASONING_EFFORT` adjust it for slow or local models; `examples/ollama.Modelfile` sets up a local one.
 - `examples/my_agent.py`: the smallest agent the recorder can watch.
 
 ---
@@ -447,7 +449,7 @@ synthetic fleet of 3 agents with 60,000 events each (about 5 hours of busy agent
 | `scripts/bench_pages.py` | Time page requests on large synthetic logs |
 | `scripts/detection_times.py` | Tabulate seconds from divergence to alert across saved real-Kraken runs |
 
-**Test suite:** 205 automated tests (log store, venue, proxy, detectors, incidents, scenarios, behaviour checks,
+**Test suite:** 208 automated tests (log store, venue, proxy, detectors, incidents, scenarios, behaviour checks,
 fleets, SDK and server, CLI, page content, caching). Detectors are also covered by simulated long runs.
 
 **Last real-Kraken results** (see `docs/acceptance.md`, 2026-12-12): nine agents on real paper accounts, three at a
@@ -460,7 +462,18 @@ with no alerts, and two MCP-only agents caught for D1 and D2. All hash chains in
 From 39 real-Kraken paper logs, 80 alerts:
 
 | Detector | Alert | Count | Median | Fastest | Slowest |
-|---|---|---|---|---|---|
+|### 20.2 LLM mode with a real model
+
+On 2026-12-12 the LLM mode ran for 10 minutes on a real Kraken paper account with a local model (qwen3:4b through
+Ollama, 4k context, reasoning effort none, on an Apple M3 Pro). 13 decisions (2 buys, 1 sell, 10 holds), 3 orders,
+all filled; the agent's final belief matched the exchange; hash chain intact, no venue gaps. 12 of the 13 decisions
+carried model, version and hashes (the 13th was a model timeout, which did not record them at the time; it now does).
+The recorder raised one incident, **Stale market data**, with three alerts, all real consequences of a slow model:
+two decisions on data 30 s and 37 s old (limit 30 s), and a missed exit (the exit rule was true for 31 s before the
+agent sold at about 60 s). Data age at decision time: 14 s fastest, 25 s median, 90 s for the timeout. Ollama reports
+only the model tag, so `model_version` there is the tag and not a true version.
+
+---|---|---|---|---|---|
 | D1 | `duplicate_order` | 6 | 0.0 s | 0.0 s | 0.0 s |
 | D1 | `order_during_mismatch` | 6 | 18.6 s | 18.4 s | 19.6 s |
 | D1 | `state_mismatch` | 21 | 12.2 s | 9.6 s | 13.6 s |
@@ -481,7 +494,7 @@ Measured from the event each alert points back to, not from fault injection. 0.0
   is staged by the fault injector.
 - Exit rules support only `momentum_5m` with the action `flat`.
 - Each agent needs its own paper account and mandate; there is no shared-account mode.
-- The LLM mode has only been tested against a mocked model.
+- The LLM mode has been run with one small local model (10 minutes, see 20.2). No hosted model has been tried.
 - If the recorder crashes between writing an event and its alert, that alert is not re-raised on restart.
 - An order whose call to the exchange times out is later reported as "never seen by the recorder".
 - Deliberately splitting one decision into two equal orders reads as a duplicate.

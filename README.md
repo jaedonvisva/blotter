@@ -110,6 +110,17 @@ An incident that involves more than one kind of failure shows them as a **chain*
 them (for example stale data, missed exit, over-limit order, partial fill, divergence). The order shows what followed
 what; it is not proof that one caused the next.
 
+### Running the reference agent on a local model
+
+```sh
+ollama pull qwen3:4b && ollama create qwen3-4b-4k -f examples/ollama.Modelfile
+TAV_LLM_BASE_URL=http://127.0.0.1:11434/v1 TAV_LLM_MODEL=qwen3-4b-4k \
+TAV_LLM_TIMEOUT=90 TAV_LLM_REASONING_EFFORT=none tav agent --llm
+```
+
+A model that takes 20 to 40 seconds to answer is deciding on data that old. With a 30 second data limit the recorder
+will say so.
+
 ## What it detects
 
 | | Fires when | Severity |

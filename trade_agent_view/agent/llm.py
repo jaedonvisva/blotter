@@ -52,6 +52,7 @@ def llm_decide(base_url: str, model: str, api_key: str, transport: httpx.BaseTra
             return Decision(args["action"], max(0.0, float(args.get("usd") or 0)), str(args.get("why", "")), trace)
         except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
             log.warning("model reply unusable, holding: %r", exc)
-            return Decision("hold", why=f"model reply unusable: {type(exc).__name__}")
+            return Decision("hold", why=f"model reply unusable: {type(exc).__name__}",
+                            trace={"model": model, "prompt": messages})
 
     return decide
