@@ -47,7 +47,8 @@ def now_panel(events: list[Event], mandate: Mandate, now: datetime, card: dict) 
     if card["state"] == "alerting" and alert:
         reason = alert.payload.get("reason", "")
         if match is False:
-            headline = f"The agent believes {agent['position']} ({agent['orders']}), but the exchange shows " \
+            said = "was told it holds" if belief.payload.get("inferred") else "believes"
+            headline = f"The agent {said} {agent['position']} ({agent['orders']}), but the exchange shows " \
                        f"{exchange['position']} ({exchange['orders']})."
         elif last and last["stale"]:
             headline = f"The agent is deciding on market data that is {last['data_age']:.0f}s old " \
@@ -62,4 +63,4 @@ def now_panel(events: list[Event], mandate: Mandate, now: datetime, card: dict) 
         headline = f"{holding}." + (f" Last decision {last['ago']}: {last['title'].lower()}." if last else "")
         tone = "ok"
     return {"headline": headline, "tone": tone, "agent": agent, "exchange": exchange, "match": match,
-            "last_decision": last, "price": usd(d.price) if snap else None}
+            "told": bool(belief and belief.payload.get("inferred")), "last_decision": last, "price": usd(d.price) if snap else None}

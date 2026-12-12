@@ -23,7 +23,7 @@
   <p class="headline">{{ now.headline }}</p>
   {% if now.agent and now.exchange %}
   <div class="versus">
-    <div class="tile"><span class="who">Agent says</span><b>{{ now.agent.position }}</b><span>{{ now.agent.orders }}</span></div>
+    <div class="tile"><span class="who">{{ "Agent was told" if now.told else "Agent says" }}</span><b>{{ now.agent.position }}</b><span>{{ now.agent.orders }}</span></div>
     <div class="verdict {{ 'ok' if now.match else 'bad' }}">{{ "Matches" if now.match else "Doesn't match" }}</div>
     <div class="tile"><span class="who">Exchange says</span><b>{{ now.exchange.position }}</b><span>{{ now.exchange.orders }}</span></div>
     {% if now.last_decision %}

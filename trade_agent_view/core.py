@@ -82,6 +82,10 @@ class RecorderCore:
         self.closed_orders: set[str] = set()
         self.latest_decision: str | None = None
         self.unverified_since: datetime | None = None
+        # What the replies we passed back have told the agent. It stands in for beliefs an agent never sends.
+        self.has_agent_beliefs = False
+        self.told_btc: float | None = None
+        self.told_open: dict[str, dict] = {}
         self.needs_baseline = True
         self.in_gap = False
         self.recording = True
@@ -149,10 +153,64 @@ class RecorderCore:
             self.closed_orders.add(p["order_id"])
         elif e.type == "decision":
             self.latest_decision = e.decision_id
-        elif e.type == "belief":
+        elif e.type == "belief" and e.source == "agent":  # a belief inferred from replies verifies nothing about its mind
             self.unverified_since = None
-        elif e.type == "order_intent" and p["forwarded"] and self.unverified_since is None:
-            self.unverified_since = e.ts
+            self.has_agent_beliefs = True
+        elif e.type == "order_intent" and p["forwarded"]:
+            if self.unverified_since is None:
+                self.unverified_since = e.ts
+            if self.told_btc is None:  # where the account stood before the agent's first order
+                snap = self.engine.ledgers.snapshot
+                self.told_btc = snap.payload["position_btc"] if snap else 0.0
+        elif e.type == "agent_told":
+            self._learn(p)
+
+    def _learn(self, told: dict) -> None:
+        order = told.get("order")
+        if order and self.told_btc is not None:
+            if order["status"] == "filled":
+                signed = order["volume"] if order["side"] == "buy" else -order["volume"]
+                self.told_btc = round(self.told_btc + signed, 8)
+            else:
+                self.told_open[order["order_id"]] = {"side": order["side"], "size_btc": order["volume"]}
+        if "position_btc" in told:
+            self.told_btc = told["position_btc"]
+        if "open_orders" in told:
+            self.told_open = {o["order_id"]: {"side": o["side"], "size_btc": o["size_btc"]} for o in told["open_orders"]}
+        if told.get("cancelled_all"):
+            self.told_open = {}
+        elif told.get("cancelled"):
+            self.told_open.pop(told["cancelled"], None)
+
+    def _told(self, tool: str, args: dict, result: ToolResult, decision_id, coid) -> None:
+        """Record what went back to the agent. An agent that sends no beliefs of its own is then held to this."""
+        d = result.data if isinstance(result.data, dict) else {}
+        told: dict = {"tool": tool, "is_error": result.is_error}
+        if result.is_error:
+            told["error"] = str(d.get("message") or d.get("error") or "")[:500]
+        elif tool in MARKET_TOOLS:
+            told["as_of"] = d.get("as_of")
+        elif d.get("action") in ("market_order_filled", "limit_order_placed"):
+            told["order"] = {"order_id": d["order_id"], "side": d["side"], "volume": d["volume"], "price": d["price"],
+                             "status": "filled" if d["action"] == "market_order_filled" else "open"}
+        elif tool == "kraken_paper_balance":
+            told["position_btc"] = float(d.get("balances", {}).get("BTC", {}).get("total", 0))
+        elif tool == "kraken_paper_orders":
+            told["open_orders"] = [{"order_id": o["order_id"], "side": o["side"], "size_btc": o["volume"]}
+                                   for o in d.get("open_orders", [])]
+        elif tool == "kraken_paper_cancel":
+            told["cancelled"] = args.get("order_id")
+        elif tool == "kraken_paper_cancel_all":
+            told["cancelled_all"] = True
+        try:
+            self._write("proxy", "agent_told", told, decision_id, coid)
+            changed = {"order", "position_btc", "open_orders", "cancelled", "cancelled_all"} & set(told)
+            if changed and not self.has_agent_beliefs and self.told_btc is not None:
+                self._write("proxy", "belief", {"position_btc": self.told_btc, "inferred": True,
+                                                "open_orders": list(self.told_open.values()),
+                                                "client_ts": self.clock().isoformat()}, decision_id, coid)
+        except Exception as exc:  # the exchange has already acted: report it, and let the agent have its answer
+            log.error("could not record the reply to %s: %s", tool, exc)
 
     # -- lifecycle -------------------------------------------------------------
 
@@ -307,10 +365,13 @@ class RecorderCore:
             log.error("could not record %s: %s", tool, exc)
             return _error("recorder_failure", f"The recorder could not log this call, so it was not sent: {exc}")
         if blocked:
-            return _error("connection_lost", "Connection to the exchange was lost")
-        if is_order:
-            return await self._send_order(tool, args, decision_id, coid)
-        return await self._send_read(tool, args)
+            result = _error("connection_lost", "Connection to the exchange was lost")
+        elif is_order:
+            result = await self._send_order(tool, args, decision_id, coid)
+        else:
+            result = await self._send_read(tool, args)
+        self._told(tool, args, result, decision_id, coid)
+        return result
 
     async def _send_read(self, tool: str, args: dict) -> ToolResult:
         key = f"{tool}:{json.dumps(args, sort_keys=True)}"

@@ -37,6 +37,7 @@ class Engine:
         self.mismatch_alerted = self.during_alerted = False
         self.missed_alerted = self.added_alerted = False
         self.over_cap = self.stale_active = self.quiet_alerted = False
+        self.told_asof = None  # the age of the last market data the agent was given, for agents that log no decisions
         self._reset_timers()
 
     def _reset_timers(self):
@@ -121,6 +122,24 @@ class Engine:
                     f"Venue order {e.payload['order_id']} was never sent through the recorder",
                     "Order on the exchange that the recorder never saw")
 
+    # -- what the agent was told: D2 without decisions -------------------------
+
+    def _on_agent_told(self, e, out, *_):
+        if e.payload.get("as_of"):
+            self.told_asof = parse_ts(e.payload["as_of"])
+
+    def _check_told_data(self, e: Event, out):
+        if self.ledgers.decisions or self.told_asof is None:  # decisions name their own inputs; prefer those
+            return
+        age, limit = (e.ts - self.told_asof).total_seconds(), self.mandate.max_input_age_seconds
+        if age <= limit:
+            self.stale_active = False
+        elif not self.stale_active:
+            self.stale_active = True
+            self._alert(out, "D2", "stale_input", e,
+                        f"Order placed on market data {age:.0f}s old, the last the agent was given (limit {limit:.0f}s)",
+                        "Agent traded on stale data")
+
     # -- order intents: D1, D3, D4 --------------------------------------------
 
     def _on_order_intent(self, e, out, prior_intents):
@@ -129,6 +148,7 @@ class Engine:
             return
         args = e.payload["args"]
         volume = _number(args.get("volume"))
+        self._check_told_data(e, out)
 
         if self.mismatch_alerted and self.mismatch_since and not self.during_alerted:
             self.during_alerted = True

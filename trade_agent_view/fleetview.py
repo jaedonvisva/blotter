@@ -29,7 +29,8 @@ def initials(agent_id: str) -> str:
 def agent_card(core: RecorderCore, events: list[Event], incidents: list[Incident]) -> dict:
     status = core.status()
     now = core.clock()
-    last_agent = next((e for e in reversed(events) if e.source == "agent"), None)
+    # An MCP-only agent logs nothing itself: its calls through the proxy are its sign of life.
+    last_agent = next((e for e in reversed(events) if e.source in ("agent", "proxy")), None)
     last_snap = next((e for e in reversed(events) if e.type == "position_snapshot"), None)
     active = [i for i in incidents if (now - i.alerts[-1].ts).total_seconds() <= core.settings.incident_window_s]
     if not (status["recording"] and status["venue_reachable"] and status["chain_ok"]):

@@ -6,6 +6,7 @@ from .incidents import Incident
 from .ledgers import Ledgers
 
 KIND = {"decision": "Decision", "belief": "Agent belief", "order_intent": "Intent", "order_ack": "Venue",
+        "agent_told": "Reply",
         "fill": "Venue", "order_closed": "Venue", "unknown_order": "Venue", "position_snapshot": "Venue",
         "venue_gap": "Recorder", "venue_recovered": "Recorder", "recorder_started": "Recorder",
         "recorder_stalled": "Recorder"}
@@ -48,7 +49,17 @@ class Describer:
             amount = f" {usd(size * self.price)} BTC" if size else ""
             return f"{str(p['action']).capitalize()}{amount}: {p.get('why', '')}"
         if e.type == "belief":
-            return f"Position {usd(p['position_btc'] * self.price)}, {self.open_orders(p['open_orders'])}"
+            told = "Told (from the replies it got): " if p.get("inferred") else ""
+            return f"{told}{'p' if told else 'P'}osition {usd(p['position_btc'] * self.price)}, " \
+                   f"{self.open_orders(p['open_orders'])}"
+        if e.type == "agent_told":
+            what = p["tool"].replace("kraken_", "")
+            order = p.get("order")
+            if p["is_error"]:
+                return f"Told the agent: {what} failed: {p.get('error', '')}"
+            if order:
+                return f"Told the agent: {what} {order['status']} {usd(order['volume'] * order['price'])} ({name})"
+            return f"Told the agent: {what} answered"
         if e.type == "order_intent":
             args = p["args"]
             if "volume" not in args:
