@@ -1,0 +1,17 @@
+{
+  "name": "blotter-video",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "studio": "npm run music && remotion studio src/index.jsx --public-dir ../data/video/footage",
+    "music": "python3 prices.py && python3 music.py ../data/video/footage/blotter.wav",
+    "render": "npm run music && remotion render src/index.jsx Blotter ../data/video/blotter.mp4 --public-dir ../data/video/footage",
+    "capture": "cd .. && node scripts/capture/capture.mjs"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.549",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "remotion": "4.0.549"
+  }
+}
