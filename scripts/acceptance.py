@@ -23,7 +23,7 @@ TELEMETRY: list[dict] = []
 def run(scenario: str, stamp: str, port: int = 8790) -> bool:
     db = f"data/acceptance/{stamp}/{scenario}.db"
     url = f"http://127.0.0.1:{port}"
-    server = subprocess.Popen([TAV, "serve", "--db", db, "--workspace", f"acc-{stamp}-{scenario}",
+    server = subprocess.Popen([TAV, "serve", "--allow-faults", "--db", db, "--workspace", f"acc-{stamp}-{scenario}",
                                "--port", str(port)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         for _ in range(60):

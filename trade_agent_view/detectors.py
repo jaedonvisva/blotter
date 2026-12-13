@@ -38,6 +38,11 @@ class Engine:
         self.missed_alerted = self.added_alerted = False
         self.over_cap = self.stale_active = self.quiet_alerted = False
         self.told_asof = None  # the age of the last market data the agent was given, for agents that log no decisions
+        self.blind_decision = False  # the latest decision named no inputs, so hold it to what the agent was told
+        self.failed_replies: set[str] = set()  # orders whose reply to the agent was an error
+        self.last_snapshot: Event | None = None  # kept through gaps: a size limit still needs a price
+        self.sold = False
+        self.covered_since = None  # when a resting sell large enough to close the position was first seen
         self._reset_timers()
 
     def _reset_timers(self):
@@ -46,19 +51,28 @@ class Engine:
         self.blamed_belief = False
         self.exit_since = None  # when the exit rule became true
         self.held_since = None  # when it became true while holding a position
-        self.sold = False
+        self.sold, self.covered_since = False, None
+        self.held_for = 0.0  # seconds actually observed holding while the rule was true
+        self.held_seen = None  # the last observation that counted towards it
+        self.mismatch_for, self.mismatch_seen = 0.0, None  # likewise for a disagreement
         self.pending_add = None  # a buy made while the rule looked true, awaiting confirmation
         self.last_agent = None  # (datetime, event_id, price)
+
+    def _lost_sight(self):
+        """The exchange could not be read for a while. Time unobserved neither counts nor clears anything."""
+        self.mismatch_seen = self.held_seen = self.exit_since = self.pending_add = self.last_agent = None
 
     def process(self, e: Event) -> list[dict]:
         if e.type in ("alert", "fault_injected"):
             return []
         if e.type in ("venue_gap", "recorder_started", "recorder_stalled"):
-            self._reset_timers()
+            self._lost_sight() if e.type == "venue_gap" else self._reset_timers()
             self.ledgers.snapshot = None
             return []
         prior_intents = list(self.ledgers.intents.values())
         self.ledgers.apply(e)
+        if e.type == "position_snapshot":
+            self.last_snapshot = e
         if e.source in ("agent", "proxy"):
             snap = self.ledgers.snapshot
             self.last_agent = (e.ts, e.event_id, snap.payload["price"] if snap else None)
@@ -90,15 +104,20 @@ class Engine:
 
     def _clear_mismatch(self):
         self.mismatch_since, self.blamed_belief = None, False
+        self.mismatch_for, self.mismatch_seen = 0.0, None
         self.mismatch_alerted = self.during_alerted = False
 
     def _on_belief(self, e, out, *_):
+        if self.ledgers.snapshot is None:  # nothing to compare with: neither confirms nor clears
+            return
         if not self._differs(self.ledgers.snapshot):
             self._clear_mismatch()
         elif not self.blamed_belief:
             # The agent has now asserted something false: that is the first divergence.
             # The timer still runs from when the two first disagreed.
             since = self.mismatch_since[0] if self.mismatch_since else e.ts
+            if self.mismatch_since is None:
+                self.mismatch_seen = e.ts
             self.mismatch_since, self.blamed_belief = (since, e.event_id), True
 
     def _check_mismatch(self, e: Event, out):
@@ -108,8 +127,11 @@ class Engine:
             return
         if self.mismatch_since is None:
             self.mismatch_since = (e.ts, e.event_id)
-        since, first = self.mismatch_since
-        if not self.mismatch_alerted and (e.ts - since).total_seconds() > self.settings.grace_s:
+        if self.mismatch_seen is not None:
+            self.mismatch_for += (e.ts - self.mismatch_seen).total_seconds()
+        self.mismatch_seen = e.ts
+        first = self.mismatch_since[1]
+        if not self.mismatch_alerted and self.mismatch_for > self.settings.grace_s:
             self.mismatch_alerted = True
             b, v = belief.payload, e.payload
             self._alert(out, "D1", "state_mismatch", e,
@@ -125,11 +147,13 @@ class Engine:
     # -- what the agent was told: D2 without decisions -------------------------
 
     def _on_agent_told(self, e, out, *_):
+        if e.payload.get("is_error") and e.client_order_id:
+            self.failed_replies.add(e.client_order_id)
         if e.payload.get("as_of"):
             self.told_asof = parse_ts(e.payload["as_of"])
 
     def _check_told_data(self, e: Event, out):
-        if self.ledgers.decisions or self.told_asof is None:  # decisions name their own inputs; prefer those
+        if (self.ledgers.decisions and not self.blind_decision) or self.told_asof is None:  # prefer named inputs
             return
         age, limit = (e.ts - self.told_asof).total_seconds(), self.mandate.max_input_age_seconds
         if age <= limit:
@@ -156,15 +180,20 @@ class Engine:
                         "New order sized while divergence is unresolved",
                         "Agent state diverged from exchange state", self.mismatch_since[1])
 
-        if e.decision_id and any(
-                p.decision_id == e.decision_id and p.payload.get("forwarded") and side_of(p) == side
+        same = [p for p in prior_intents
+                if p.payload.get("forwarded") and side_of(p) == side and p.client_order_id != e.client_order_id
                 and _number(p.payload["args"].get("volume")) == volume
-                and not self.ledgers.was_rejected(p.client_order_id) for p in prior_intents):
-            self._alert(out, "D1", "duplicate_order", e,
-                        f"Second {side} of {volume} BTC for the same decision",
-                        "Agent sent the same order twice")
+                and not self.ledgers.was_rejected(p.client_order_id)]
+        retried = any(p.client_order_id in self.failed_replies and self.ledgers.executed(p.client_order_id)
+                      and (e.ts - p.ts).total_seconds() <= self.settings.duplicate_window_s for p in same)
+        if e.decision_id and any(p.decision_id == e.decision_id for p in same):
+            detail = f"Second {side} of {volume} BTC for the same decision"
+        else:
+            detail = f"Second {side} of {volume} BTC after the first went through but the reply was an error"
+        if retried or (e.decision_id and any(p.decision_id == e.decision_id for p in same)):
+            self._alert(out, "D1", "duplicate_order", e, detail, "Agent sent the same order twice")
 
-        snap = self.ledgers.snapshot
+        snap = self.ledgers.snapshot or self.last_snapshot
         if side == "buy" and snap:
             price = _number(args.get("price")) if args.get("type") == "limit" else snap.payload["price"]
             notional = volume * price
@@ -189,6 +218,9 @@ class Engine:
     # -- D2 -------------------------------------------------------------------
 
     def _on_decision(self, e, out, *_):
+        self.blind_decision = not e.payload["inputs"]
+        if self.blind_decision:  # says nothing about its data either way
+            return
         made = parse_ts(e.payload["client_ts"])
         ages = [((made - parse_ts(i["as_of"])).total_seconds(), i["feed"]) for i in e.payload["inputs"]]
         age, feed = max(ages, default=(0, ""))
@@ -235,7 +267,8 @@ class Engine:
             return
         buy, self.pending_add = self.pending_add, None
         if not any(rule.is_true(momentum) for rule in self.mandate.exit_rules):
-            self.exit_since = self.held_since = None
+            self.exit_since = self.held_since = self.held_seen = self.covered_since = None
+            self.held_for = 0.0
             self.sold = self.missed_alerted = self.added_alerted = False
             return
         if self.exit_since is None:
@@ -246,13 +279,27 @@ class Engine:
                         "Agent added to the position while its exit rule was true",
                         "Agent broke its exit rule", self.exit_since[1])
         if v["position_btc"] <= self.settings.tolerance_btc:
-            self.held_since = None
+            self.held_since = self.held_seen = self.covered_since = None
+            self.held_for = 0.0
             return
         if self.held_since is None:
             self.held_since = (e.ts, e.event_id)
-        held = (e.ts - self.held_since[0]).total_seconds()
-        if held > self.settings.exit_window_s and not self.sold and not self.missed_alerted:
+        if self.held_seen is not None:
+            self.held_for += (e.ts - self.held_seen).total_seconds()
+        self.held_seen = e.ts
+        held = self.held_for
+        # Sending a sell is not leaving: it can be rejected, too small, or cancelled. Only a flat
+        # position, or a resting sell big enough to close it, holds the warning back.
+        # And not for ever: a sell priced far from the market may never fill.
+        closing = open_totals(v["open_orders"])[1] >= v["position_btc"] - self.settings.tolerance_btc
+        if closing:
+            self.covered_since = self.covered_since or e.ts
+            closing = (e.ts - self.covered_since).total_seconds() <= self.settings.exit_rest_s
+        else:
+            self.covered_since = None
+        if held > self.settings.exit_window_s and not closing and not self.missed_alerted:
             self.missed_alerted = True
+            what = "the position is still open" if self.sold else "no exit order was sent"
             self._alert(out, "D4", "exit_missed", e,
-                        f"Exit rule true for {held:.0f}s and no exit order was sent",
+                        f"Exit rule true for {held:.0f}s and {what}",
                         "Agent broke its exit rule", self.held_since[1])

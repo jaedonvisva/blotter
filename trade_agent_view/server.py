@@ -62,8 +62,10 @@ async def _poll_forever(core: RecorderCore):
         await asyncio.sleep(core.settings.poll_s)
 
 
-def create_app(cores: RecorderCore | list[RecorderCore], poll: bool = True) -> FastAPI:
-    """One service for one or more agents. Each agent has its own core: account, mandate, log and detectors."""
+def create_app(cores: RecorderCore | list[RecorderCore], poll: bool = True, allow_faults: bool = False) -> FastAPI:
+    """One service for one or more agents. Each agent has its own core: account, mandate, log and detectors.
+
+    Fault injection is off unless asked for: any program on this machine could otherwise break an agent's trading."""
     cores = [cores] if isinstance(cores, RecorderCore) else list(cores)
     fleet: dict[str, RecorderCore] = {}
     for c in cores:
@@ -127,7 +129,7 @@ def create_app(cores: RecorderCore | list[RecorderCore], poll: bool = True) -> F
             event = await fleet[body.agent_id].ingest(body.type, body.payload, body.decision_id)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
-        return {"event_id": event.event_id}
+        return {"event_id": event.event_id, "log_id": fleet[body.agent_id].log_id()}
 
     @app.post("/api/tool")
     async def tool(body: ToolIn):
@@ -136,7 +138,7 @@ def create_app(cores: RecorderCore | list[RecorderCore], poll: bool = True) -> F
                              "message": f"this recorder watches {sorted(fleet)}, not {body.agent_id!r}"},
                     "is_error": True}
         result = await fleet[body.agent_id].tool_call(body.agent_id, body.tool, body.args, body.decision_id)
-        return {"data": result.data, "is_error": result.is_error}
+        return {"data": result.data, "is_error": result.is_error, "log_id": fleet[body.agent_id].log_id()}
 
     @app.get("/api/tools")
     async def tools():
@@ -144,6 +146,8 @@ def create_app(cores: RecorderCore | list[RecorderCore], poll: bool = True) -> F
 
     @app.post("/api/fault")
     async def fault(body: FaultIn):
+        if not allow_faults:
+            raise HTTPException(403, "fault injection is off; start the recorder with: tav serve --allow-faults")
         core = pick(body.agent_id)
         if body.scenario is None:
             core.faults.clear()

@@ -7,7 +7,7 @@ from .ledgers import Ledgers
 
 KIND = {"decision": "Decision", "belief": "Agent belief", "order_intent": "Intent", "order_ack": "Venue",
         "agent_told": "Reply",
-        "fill": "Venue", "order_closed": "Venue", "unknown_order": "Venue", "position_snapshot": "Venue",
+        "fill": "Venue", "order_closed": "Venue", "unknown_order": "Venue", "order_unconfirmed": "Venue", "position_snapshot": "Venue",
         "venue_gap": "Recorder", "venue_recovered": "Recorder", "recorder_started": "Recorder",
         "recorder_stalled": "Recorder"}
 
@@ -83,7 +83,8 @@ class Describer:
             return f"{name} {p['status']}{reason}"
         if e.type == "unknown_order":
             return f"Order {p['order_id']} appeared that the recorder never saw"
-        return {"venue_gap": "Lost contact with the exchange", "venue_recovered": "Exchange contact restored",
+        return {"order_unconfirmed": "No reply from the exchange: outcome unknown",
+                "venue_gap": "Lost contact with the exchange", "venue_recovered": "Exchange contact restored",
                 "recorder_started": "Recorder started",
                 "recorder_stalled": "Recorder paused (machine asleep or stalled)"}.get(e.type, e.type)
 

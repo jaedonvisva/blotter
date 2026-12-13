@@ -11,7 +11,7 @@ from .ledgers import Ledgers
 
 LOOKBACK = timedelta(seconds=120)
 TIMELINE_TYPES = {"decision", "belief", "order_intent", "order_ack", "fill", "order_closed", "alert",
-                  "unknown_order", "venue_gap", "venue_recovered", "recorder_started", "recorder_stalled"}
+                  "unknown_order", "order_unconfirmed", "venue_gap", "venue_recovered", "recorder_started", "recorder_stalled"}
 
 UNCLASSIFIED = ("Unclassified", "No known pattern matched; check the timeline")
 

@@ -89,7 +89,8 @@ def test_requests_from_other_hosts_and_web_pages_are_refused(w):
 
 
 def test_fault_endpoint(w):
-    with client_for(w) as client:
+    app = create_app(w.core, poll=False, allow_faults=True)
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         assert client.post("/api/fault", json={"scenario": "F1"}).status_code == 200
         assert client.post("/api/fault", json={"scenario": "F9"}).status_code == 422
         assert client.post("/api/fault", json={"scenario": None}).status_code == 200

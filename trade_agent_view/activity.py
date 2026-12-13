@@ -33,7 +33,7 @@ def _row(d: Describer, e: Event, max_age: float) -> dict | None:
         kind = "Venue"
     elif e.type == "order_closed" and p.get("status") != "filled":
         kind = "Venue"
-    elif e.type == "unknown_order":
+    elif e.type in ("unknown_order", "order_unconfirmed"):
         kind = "Venue"
     elif e.type == "alert":
         kind = f"Alert ({p['detector']})"

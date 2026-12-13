@@ -54,7 +54,8 @@ def test_non_numeric_decision_size_is_refused(w):
 
 def test_half_written_queue_line_does_not_crash_the_agent(w, tmp_path):
     queue = tmp_path / "q.jsonl"
-    queue.write_text('{"agent_id": "btc-momentum-01", "type": "heartbeat", "payload": {}}\n{"agent_id": "btc-')
+    queued = '{"agent_id": "btc-momentum-01", "type": "heartbeat", "payload": {}, "queued_at": "%s"}' % w.now.isoformat()
+    queue.write_text(queued + '\n{"agent_id": "btc-')
     with TestClient(create_app(w.core, poll=False), base_url="http://127.0.0.1") as client:
         Recorder("btc-momentum-01", client=client, queue_path=queue, clock=w.clock).heartbeat()
     assert len(w.events("heartbeat")) == 2 and not queue.exists()

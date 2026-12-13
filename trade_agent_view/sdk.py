@@ -23,6 +23,9 @@ def digest(value) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+ORPHAN_AFTER_S = 600  # a queued event whose log was never known is only trusted this long
+
+
 class RecorderUnavailable(RuntimeError):
     """The recorder cannot be reached, so no order can be placed."""
 
@@ -32,8 +35,12 @@ class Recorder:
                  queue_path: str | Path | None = None, clock: Callable[[], datetime] | None = None):
         self.agent_id = agent_id
         self.client = client or httpx.Client(base_url=url, timeout=60)
-        self.queue = Path(queue_path or Path.home() / ".trade-agent-view" / f"queue-{agent_id}.jsonl")
+        address = hashlib.sha256(str(self.client.base_url).encode()).hexdigest()[:8]
+        self.queue = Path(queue_path or Path.home() / ".trade-agent-view" / f"queue-{agent_id}-{address}.jsonl")
         self.clock = clock or utcnow
+        # Which log we last wrote to, remembered across restarts: queued events belong to it and no other.
+        self._marker = self.queue.with_suffix(".logid")
+        self._log_id = self._marker.read_text().strip() if self._marker.exists() else None
 
     # -- logging: never takes the agent down ------------------------------------
 
@@ -79,6 +86,7 @@ class Recorder:
         except httpx.HTTPError as exc:
             raise RecorderUnavailable(f"recorder unreachable: {exc}") from exc
         body = response.json()
+        self._learn_log(body.get("log_id"))
         return ToolResult(body["data"], body["is_error"])
 
     # -- delivery ----------------------------------------------------------------
@@ -93,7 +101,27 @@ class Recorder:
             return False
         if response.status_code >= 400:
             raise ValueError(f"recorder rejected the event: {response.text}")
+        self._learn_log(response.json().get("log_id"))
         return True
+
+    def _learn_log(self, log_id: str | None) -> None:
+        if log_id and log_id != self._log_id:
+            self._log_id = log_id
+            self.queue.parent.mkdir(parents=True, exist_ok=True)
+            self._marker.write_text(log_id)
+
+    def _current_log(self) -> str | None:
+        try:
+            response = self.client.get("/api/status", params={"agent": self.agent_id})
+            return response.json().get("log_id") if response.status_code == 200 else None
+        except (httpx.TransportError, ValueError):
+            return None
+
+    def _belongs(self, item: dict, current: str) -> bool:
+        meant_for, queued_at = item.get("log_id"), item.get("queued_at")
+        if meant_for:
+            return meant_for == current
+        return bool(queued_at) and (self.clock() - parse_ts(queued_at)).total_seconds() <= ORPHAN_AFTER_S
 
     def _flush(self) -> bool:
         """Send anything queued during an outage, oldest first."""
@@ -105,9 +133,19 @@ class Recorder:
                 items.append(json.loads(line))
             except ValueError:  # the process died while writing this line
                 log.warning("skipping an unreadable queued event")
+        current = self._current_log() if items else None
+        if items and current is None:
+            return False
+        # Never write one log's history into another. Set those aside instead of deleting them.
+        strangers = [i for i in items if not self._belongs(i, current)]
+        if strangers:
+            with self.queue.with_suffix(".undelivered.jsonl").open("a") as f:
+                f.write("".join(json.dumps(i) + "\n" for i in strangers))
+            log.warning("set aside %d queued events that belong to a different or unknown log", len(strangers))
+        items = [i for i in items if i not in strangers]
         while items:
             try:
-                if not self._post(items[0]):
+                if not self._post({k: v for k, v in items[0].items() if k not in ("log_id", "queued_at")}):
                     self.queue.write_text("".join(json.dumps(i) + "\n" for i in items))
                     return False
             except ValueError as exc:
@@ -122,5 +160,5 @@ class Recorder:
             return
         self.queue.parent.mkdir(parents=True, exist_ok=True)
         with self.queue.open("a") as f:
-            f.write(json.dumps(item) + "\n")
+            f.write(json.dumps({**item, "log_id": self._log_id, "queued_at": self.clock().isoformat()}) + "\n")
         log.warning("recorder unreachable; queued %s", type)

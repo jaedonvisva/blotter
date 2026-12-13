@@ -215,6 +215,54 @@ def test_unforwarded_sell_is_not_an_exit():
     assert log.reasons() == ["exit_missed"]
 
 
+def _working(size, side="sell"):
+    return [{"order_id": "o1", "side": side, "size_btc": size}]
+
+
+def test_a_sell_that_left_the_position_untouched_is_not_an_exit():
+    log = Log()
+    log.snap(0, position=0.05, momentum=-0.01)
+    log.order(5, side="sell", volume=0.05)  # sent, then rejected: nothing moved and nothing rests
+    log.snap(31, position=0.05, momentum=-0.01)
+    assert log.reasons() == ["exit_missed"]
+    assert log.alerts[0]["detail"] == "Exit rule true for 31s and the position is still open"
+
+
+def test_a_sell_too_small_to_close_is_not_an_exit():
+    log = Log()
+    log.snap(0, position=0.05, momentum=-0.01)
+    log.order(5, side="sell", volume=0.001)
+    log.snap(6, position=0.049, momentum=-0.01)
+    log.snap(31, position=0.049, momentum=-0.01)
+    assert log.reasons() == ["exit_missed"]
+
+
+def test_a_working_sell_that_can_close_the_position_holds_the_warning():
+    log = Log()
+    log.snap(0, position=0.05, momentum=-0.01)
+    log.order(5, side="sell", volume=0.05)
+    log.snap(31, position=0.05, momentum=-0.01, open_orders=_working(0.05))
+    log.snap(90, position=0.02, momentum=-0.01, open_orders=_working(0.02))  # filling
+    assert log.reasons() == []
+
+
+def test_a_working_sell_smaller_than_the_position_does_not_hold_the_warning():
+    log = Log()
+    log.snap(0, position=0.05, momentum=-0.01)
+    log.order(5, side="sell", volume=0.01)
+    log.snap(31, position=0.05, momentum=-0.01, open_orders=_working(0.01))
+    assert log.reasons() == ["exit_missed"]
+
+
+def test_cancelling_the_working_sell_raises_the_warning_without_a_new_wait():
+    log = Log()
+    log.snap(0, position=0.05, momentum=-0.01)
+    log.order(5, side="sell", volume=0.05)
+    log.snap(31, position=0.05, momentum=-0.01, open_orders=_working(0.05))
+    log.snap(34, position=0.05, momentum=-0.01)
+    assert log.reasons() == ["exit_missed"]
+
+
 def test_buying_while_exit_rule_true():
     log = Log()
     log.snap(0, momentum=-0.01)

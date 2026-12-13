@@ -12,6 +12,9 @@ ORDER_TOOLS = {"kraken_paper_buy", "kraken_paper_sell", "kraken_paper_cancel", "
 MARKET_TOOLS = {"kraken_ticker", "kraken_ohlc", "kraken_orderbook", "kraken_orderbook_grouped",
                 "kraken_trades", "kraken_spreads", "kraken_server_time", "kraken_status",
                 "kraken_assets", "kraken_pairs"}
+# The reads that actually show the agent a price. Server time or an asset list says nothing about the market.
+PRICE_TOOLS = {"kraken_ticker", "kraken_ohlc", "kraken_orderbook", "kraken_orderbook_grouped",
+               "kraken_trades", "kraken_spreads"}
 READ_TOOLS = {"kraken_paper_orders", "kraken_paper_history", "kraken_paper_balance", "kraken_paper_status"}
 # Anything not listed (account reset/init, labs, tapes) is never shown to the agent.
 ALLOWED_TOOLS = ORDER_TOOLS | MARKET_TOOLS | READ_TOOLS

@@ -52,6 +52,8 @@ class Settings:
     quiet_move: float = 0.005
     exit_window_s: float = 30
     exit_add_delay_s: float = 5
+    exit_rest_s: float = 120  # a resting sell holds the exit warning back for at most this long
+    duplicate_window_s: float = 60  # how soon after an error reply the same order counts as a retry
     incident_window_s: float = 600
     unverified_s: float = 30
     stall_s: float = 15  # longer than this between polls means the machine slept or the recorder stalled

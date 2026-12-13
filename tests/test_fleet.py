@@ -24,7 +24,8 @@ def two(tmp_path):
 
 
 def client(*worlds):
-    return TestClient(create_app([w.core for w in worlds], poll=False), base_url="http://127.0.0.1")
+    app = create_app([w.core for w in worlds], poll=False, allow_faults=True)
+    return TestClient(app, base_url="http://127.0.0.1")
 
 
 def test_each_agent_s_calls_and_events_land_only_in_its_own_log(two, tmp_path):

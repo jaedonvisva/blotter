@@ -17,7 +17,7 @@ from .events import Event, parse_ts, utcnow
 from .faults import FaultInjector
 from .incidents import Incident, build_incidents
 from .store import EventStore
-from .venue import ALLOWED_TOOLS, MARKET_TOOLS, ORDER_TOOLS, ToolResult, Venue
+from .venue import ALLOWED_TOOLS, MARKET_TOOLS, ORDER_TOOLS, PRICE_TOOLS, ToolResult, Venue
 
 log = logging.getLogger("trade_agent_view")
 AGENT_EVENTS = {"decision", "belief", "heartbeat", "market_snapshot"}
@@ -80,6 +80,7 @@ class RecorderCore:
         self.known_orders: dict[str, str | None] = {}  # venue order id -> client_order_id
         self.seen_trades: set[str] = set()
         self.closed_orders: set[str] = set()
+        self.unconfirmed: dict[str, Event] = {}  # orders sent whose reply never came, by client_order_id
         self.latest_decision: str | None = None
         self.unverified_since: datetime | None = None
         # What the replies we passed back have told the agent. It stands in for beliefs an agent never sends.
@@ -111,6 +112,11 @@ class RecorderCore:
         with self._cache_lock:
             self._cache.extend(self.store.read(self._cache[-1].seq if self._cache else 0))
             return list(self._cache)
+
+    def log_id(self) -> str | None:
+        """Names this particular log, so a client can tell it from another one at the same address."""
+        events = self._cache or self.events()
+        return events[0].event_id if events else None
 
     def incidents(self) -> list[Incident]:
         """Incidents are a pure function of the log, so they are rebuilt only when the log has grown."""
@@ -145,8 +151,11 @@ class RecorderCore:
             self.seen_trades.update(p["baseline_trades"])
             self.closed_orders.update(p["baseline_closed"])
             self.needs_baseline = False
+        elif e.type == "order_unconfirmed":
+            self.unconfirmed[e.client_order_id] = e
         elif e.type in ("order_ack", "unknown_order"):
             self.known_orders[p["order_id"]] = e.client_order_id
+            self.unconfirmed.pop(e.client_order_id, None)
         elif e.type == "fill":
             self.seen_trades.add(p["trade_id"])
         elif e.type == "order_closed" and p.get("order_id"):
@@ -189,7 +198,10 @@ class RecorderCore:
         if result.is_error:
             told["error"] = str(d.get("message") or d.get("error") or "")[:500]
         elif tool in MARKET_TOOLS:
-            told["as_of"] = d.get("as_of")
+            pairs = args.get("pairs") or [args.get("pair")]
+            if tool in PRICE_TOOLS and any(p is None or "BTC" in str(p).upper() or "XBT" in str(p).upper()
+                                           for p in pairs):
+                told["as_of"] = d.get("as_of")
         elif d.get("action") in ("market_order_filled", "limit_order_placed"):
             told["order"] = {"order_id": d["order_id"], "side": d["side"], "volume": d["volume"], "price": d["price"],
                              "status": "filled" if d["action"] == "market_order_filled" else "open"}
@@ -297,13 +309,13 @@ class RecorderCore:
             self._write("system", "venue_recovered", {})
 
         for o in orders:
-            if o["order_id"] not in self.known_orders:
+            if o["order_id"] not in self.known_orders and not self._recover(o["order_id"], o, "open"):
                 self._unknown(o["order_id"], o["side"], o["volume"])
         still_open = {o["order_id"] for o in orders}
         for t in history["trades"]:
             oid = t["order_id"]
             if t["id"] not in self.seen_trades:
-                if oid not in self.known_orders:
+                if oid not in self.known_orders and not self._recover(oid, t, "filled"):
                     self._unknown(oid, t["side"], t["volume"])
                 self._write("venue", "fill", {"order_id": oid, "trade_id": t["id"], "side": t["side"],
                                               "qty": t["volume"], "price": t["price"], "fee": t["fee"]},
@@ -315,7 +327,7 @@ class RecorderCore:
                             client_order_id=coid)
         for c in history["cancelled"]:
             if c["id"] not in self.closed_orders:
-                if c["id"] not in self.known_orders:
+                if c["id"] not in self.known_orders and not self._recover(c["id"], c, "open"):
                     self._unknown(c["id"], c["side"], c["volume"])
                 self._write("venue", "order_closed", {"order_id": c["id"], "status": "cancelled", "message": ""},
                             client_order_id=self.known_orders.get(c["id"]))
@@ -333,6 +345,19 @@ class RecorderCore:
             "momentum_overridden": override is not None})
         self.last_poll = self.clock()
         return True
+
+    def _recover(self, order_id: str, seen: dict, status: str) -> bool:
+        """An order that turns up matching one we sent but never heard back about is ours, not a stranger's."""
+        for coid, sent in list(self.unconfirmed.items()):
+            if (self.clock() - sent.ts).total_seconds() > self.settings.duplicate_window_s * 2:
+                continue
+            if sent.payload["side"] == seen["side"] and abs(sent.payload["volume"] - seen["volume"]) < 1e-8:
+                self._write("venue", "order_ack",
+                            {"order_id": order_id, "side": seen["side"], "volume": seen["volume"],
+                             "price": seen.get("price", 0), "status": status, "recovered": True},
+                            sent.decision_id, coid)
+                return True
+        return False
 
     def _unknown(self, order_id, side, volume):
         self._write("venue", "unknown_order", {"order_id": order_id, "side": side, "size_btc": volume})
@@ -399,6 +424,10 @@ class RecorderCore:
             try:
                 result = await self.venue.call(name, call_args)
             except ConnectionError as exc:
+                if name in ("kraken_paper_buy", "kraken_paper_sell"):  # it may still have gone through
+                    self._write("venue", "order_unconfirmed",
+                                {"side": name.rsplit("_", 1)[1], "volume": float(call_args.get("volume", 0)),
+                                 "message": str(exc)}, decision_id, coid)
                 await self._poll(self._market, fresh=False)
                 return _error("venue_unreachable", f"Order outcome unknown: {exc}")
             results.append(result)
@@ -452,6 +481,7 @@ class RecorderCore:
         return {
             "agent_id": self.mandate.agent_id,
             "recording": self.recording,
+            "log_id": self.log_id(),
             "venue_reachable": not self.in_gap and fresh,
             "chain_ok": chain_ok,
             "chain_bad_seq": bad_seq,

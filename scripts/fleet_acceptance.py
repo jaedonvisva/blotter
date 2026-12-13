@@ -65,7 +65,7 @@ def run_round(stamp: str, n: int, plan: dict[str, str | None], port: int) -> lis
     fleet.write_text(yaml.safe_dump({"agents": [{"id": a, "workspace": f"fa-{stamp}-{a}"} for a in plan]}))
     url = f"http://127.0.0.1:{port}"
     log = open(root / "server.log", "w")
-    server = subprocess.Popen([TAV, "serve", "--fleet", str(fleet), "--data-dir", str(root), "--port", str(port)],
+    server = subprocess.Popen([TAV, "serve", "--allow-faults", "--fleet", str(fleet), "--data-dir", str(root), "--port", str(port)],
                               stdout=log, stderr=subprocess.STDOUT)
     started = time.time()
     try:

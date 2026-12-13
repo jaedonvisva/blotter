@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import logging
 import os
@@ -79,7 +80,7 @@ def serve(args) -> int:
     from .server import create_app
 
     cores = build_cores(args)
-    app = create_app(cores)
+    app = create_app(cores, allow_faults=args.allow_faults)
     print(f"Recorder:  http://127.0.0.1:{args.port}")
     for c in cores:
         path = "/mcp" if len(cores) == 1 else f"/mcp/{c.mandate.agent_id}"
@@ -89,7 +90,10 @@ def serve(args) -> int:
 
 
 def _post_fault(url: str, scenario: str | None, agent_id: str | None = None):
-    httpx.post(f"{url}/api/fault", json={"scenario": scenario, "agent_id": agent_id}, timeout=30).raise_for_status()
+    response = httpx.post(f"{url}/api/fault", json={"scenario": scenario, "agent_id": agent_id}, timeout=30)
+    if response.status_code == 403:
+        raise SystemExit(response.json()["detail"])
+    response.raise_for_status()
 
 
 def fault(args) -> int:
@@ -106,9 +110,11 @@ def scenario(args) -> int:
     rec = Recorder(args.agent_id, url=args.url)
     print(f"running {args.scenario} (about a minute)...")
     try:
+        _post_fault(args.url, None, args.agent_id)  # fails here, before any order, if faults are off
         run_scenario(rec, args.scenario, time.sleep, lambda s: _post_fault(args.url, s, args.agent_id))
     finally:
-        _post_fault(args.url, None, args.agent_id)
+        with contextlib.suppress(SystemExit):
+            _post_fault(args.url, None, args.agent_id)
     print(f"done. Open {args.url} to see the incident.")
     return 0
 
@@ -158,7 +164,7 @@ def telemetry(args) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="tav", description="Flight recorder for AI trading agents (paper only)")
+    parser = argparse.ArgumentParser(prog="tav", description="Blotter: flight recorder for AI trading agents (paper only)")
     sub = parser.add_subparsers(dest="command", required=True)
 
     s = sub.add_parser("serve", help="run the recorder, proxy and web pages")
@@ -167,6 +173,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--workspace", default="tav", help="Kraken paper workspace")
     s.add_argument("--venue", choices=["kraken", "fake"], default="kraken", help="fake needs no network")
     s.add_argument("--port", type=int, default=8787)
+    s.add_argument("--allow-faults", action="store_true", help="let scenarios break things on purpose (demos only)")
     s.add_argument("--fleet", help="watch several agents: a fleet file (see examples/fleet.yaml)")
     s.add_argument("--data-dir", default="data/fleet", help="where each agent's log goes with --fleet")
     s.set_defaults(run=serve)
