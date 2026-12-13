@@ -157,7 +157,6 @@ only the model tag, so `model_version` there is the tag and not a true version. 
 - The LLM mode has been run with one small local model for 10 minutes. No hosted model has been tried.
 - The clean run was on the code before the fast-path change and the sleep-gap fix. Both are covered by tests and
   the simulations, and F1 to F5 were re-run on the final code, but the 42-minute real run was not repeated.
-- The write-up for jaedonvisva.co (week 4 in the build plan) was not written or published.
 - The review of the finished code was a self-review, not an independent one.
 
 ## Known minor issues

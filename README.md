@@ -1,11 +1,65 @@
 # Blotter
 
-Blotter (repository and command: `trade-agent-view`, `tav`) is a flight recorder for AI trading agents. It records what your agent **decided**, what it
-**sent**, and what the exchange **confirms**. When those disagree, it shows you the first
-point where they did, and why.
+**The verification layer for your trading agent.**
 
-**Paper trading only.** Kraken, BTC/USD spot, one or several agents. It holds no API keys,
-never blocks a trade on your rules, and never recommends one.
+AI agents can trade for you. Blotter checks what your agent says against what actually happened on the exchange, and
+alerts you when they disagree. (The repository is `blotter`; the command is `tav`.)
+
+**An early prototype.** Paper money only, Kraken BTC/USD, Claude Code agents, macOS.
+
+## What it catches
+
+- a position or open order your agent reports that the account does not show
+- an order on the account that the agent's tools never announced
+- the same order sent twice
+- orders or positions over your limits
+- a run that ended without a report, never started, or never finished
+
+You get a desktop notification and a timeline of what the agent did and when.
+
+## How it works
+
+Your agent keeps using Kraken's own connector. Blotter sits beside it: it learns what the agent did from Claude Code
+hooks and reads the paper account. It holds no keys, places no orders and blocks nothing, and if it stops, your agent
+carries on.
+
+## Set it up
+
+You need Python 3.11+, [Claude Code](https://claude.com/claude-code) and
+[kraken-cli](https://github.com/krakenfx/kraken-cli) (tested with 0.6.0) with `kraken` and `kraken-mcp` on your `PATH`.
+Follow their instructions for verifying the download. No Kraken account is needed.
+
+```sh
+git clone https://github.com/jaedonvisva/blotter && cd blotter
+python3 -m venv .venv && source .venv/bin/activate && pip install -e .
+
+tav connect ~/my-agent --workspace my-paper --every-minutes 60   # hooks, a reporting tool, default limits
+```
+
+`connect` creates the paper account if it does not exist, and prints the command that adds Kraken's connector. Run that
+command inside your agent's folder. Then start watching and leave it running:
+
+```sh
+tav watch ~/my-agent        # dashboard at http://127.0.0.1:8787
+```
+
+Run your agent as you normally would. For a headless run, from its folder:
+
+```sh
+claude -p "your strategy" --mcp-config .mcp.json --allowedTools mcp__kraken mcp__blotter__report_position
+```
+
+Your limits are in the `mandate.yaml` file that `connect` names. It checks what the agent reports through the
+`report_position` tool, not the wording of its replies.
+
+Tested with headless `claude -p` runs; interactive sessions and a fresh install on another machine have not been tested
+yet. To run the end-to-end check (about 5 minutes, uses your Claude plan):
+`.venv/bin/python scripts/watch_acceptance.py`
+
+## The other mode: Blotter in front of the exchange
+
+An agent can instead send its orders through Blotter, using its SDK or MCP server. It then records what the agent
+**decided**, what it **sent** and what the exchange **confirms**, and can inject failures to test against.
 
 ```
 your agent (any LLM) ──SDK / MCP──▶ recorder ──MCP──▶ kraken-mcp (paper)
@@ -14,20 +68,9 @@ your agent (any LLM) ──SDK / MCP──▶ recorder ──MCP──▶ kraken
                          detectors → incidents → web pages
 ```
 
-## Install
+It never blocks a trade on your rules, and never recommends one.
 
-Python 3.11+.
-
-```sh
-python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
-source .venv/bin/activate
-```
-
-For real Kraken paper trading you also need [kraken-cli](https://github.com/krakenfx/kraken-cli)
-(tested with 0.6.0). Put `kraken` and `kraken-mcp` on your `PATH`, or in `./.tools/`.
-Follow their instructions for verifying the download signature. No Kraken account is needed.
-
-## Try it in two minutes
+### Try it in two minutes
 
 ```sh
 tav serve --allow-faults   # real Kraken paper (creates a $100,000 paper account named "tav")
@@ -63,7 +106,7 @@ agent sent without logging a decision are called out, long runs of identical hol
 can filter (trades, holds, alerts) and search. The numbers behind it are at `/api/telemetry`, and
 `tav telemetry --db data/events.db` prints them for any saved log.
 
-## Watch several agents
+### Watch several agents
 
 Each agent needs its own paper account (otherwise their positions mix and nobody can say whose fault a mismatch is),
 its own mandate and its own log. List them in a fleet file ([examples/fleet.yaml](examples/fleet.yaml)):
@@ -84,7 +127,7 @@ Each agent's SDK calls carry its `agent_id`, and a plain MCP client uses `http:/
 (just `/mcp` when only one agent is watched). `/api/status` and `/api/telemetry` return every agent, or one with
 `?agent=<id>`.
 
-## Watch your own agent
+### Watch your own agent
 
 See [examples/my_agent.py](examples/my_agent.py). The SDK has no LLM dependency.
 
@@ -105,7 +148,7 @@ calls, so the recorder holds it to what its own replies told it: D1 compares the
 with the exchange, and D2 fires when it orders on market data older than the limit. The status stays "unverified",
 because that checks what the agent was told, not what it believes. Use the SDK to check the latter.
 
-## The mandate
+### The mandate
 
 What your agent is allowed to do: [examples/mandate.yaml](examples/mandate.yaml).
 Pass yours with `tav serve --mandate path.yaml`; `agent_id` must match the SDK's.
@@ -114,7 +157,7 @@ An incident that involves more than one kind of failure shows them as a **chain*
 them (for example stale data, missed exit, over-limit order, partial fill, divergence). The order shows what followed
 what; it is not proof that one caused the next.
 
-### Running the reference agent on a local model
+#### Running the reference agent on a local model
 
 ```sh
 ollama pull qwen3:4b && ollama create qwen3-4b-4k -f examples/ollama.Modelfile
@@ -125,7 +168,7 @@ TAV_LLM_TIMEOUT=90 TAV_LLM_REASONING_EFFORT=none tav agent --llm
 A model that takes 20 to 40 seconds to answer is deciding on data that old. With a 30 second data limit the recorder
 will say so.
 
-## What it detects
+### What it detects
 
 | | Fires when | Severity |
 |---|---|---|
@@ -134,7 +177,7 @@ will say so.
 | D3 Exposure breach | An order or the current position exceeds the mandate limits | Critical |
 | D4 Exit-rule breach | The exit rule is true and the agent buys, or doesn't sell within 30s | High |
 
-## Scripted failures
+### Scripted failures
 
 `tav scenario F1` … `F6`. Use a fresh paper account (`--workspace`) and log (`--db`) to see one cleanly.
 
@@ -152,7 +195,7 @@ they can also trip D4 ("added while exit rule true"). Those alerts are real, and
 labels them incidental. `scripts/acceptance.py` also checks, from the log, that each agent really did what its
 scenario claims (for F1: a partly filled order, reported as filled, then a second order sized off that belief).
 
-## Reference agent
+### Reference agent
 
 ```sh
 tav agent                  # fixed momentum rules

@@ -1,11 +1,32 @@
-.venv/
-.tools/
-__pycache__/
+# keys and local settings
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.claude/
+.mcp.json
+
+# recordings, logs and databases
+data/
+*.mp4
+*.mov
+*.wav
+*.gif
+*.log
 *.db
 *.db-*
+*.undelivered.jsonl
+*.bundle
+
+# tools, builds and caches
+.venv/
+.tools/
+node_modules/
+__pycache__/
 .pytest_cache/
 *.egg-info/
-data/
 build/
+.superpowers/
+graphify-out/
 .DS_Store
-node_modules/
