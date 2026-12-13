@@ -11,7 +11,7 @@ alerts you when they disagree. (The repository is `blotter`; the command is `tav
 
 - a position or open order your agent reports that the account does not show
 - an order on the account that the agent's tools never announced
-- the same order sent twice
+- the same order sent again after the first attempt returned an error
 - orders or positions over your limits
 - a run that ended without a report, never started, or never finished
 
