@@ -6,7 +6,10 @@
     "studio": "npm run music && remotion studio src/index.jsx --public-dir ../data/video/footage",
     "music": "python3 prices.py && python3 music.py ../data/video/footage/blotter.wav",
     "render": "npm run music && remotion render src/index.jsx Blotter ../data/video/blotter.mp4 --public-dir ../data/video/footage",
-    "capture": "cd .. && node scripts/capture/capture.mjs"
+    "capture": "cd .. && node scripts/capture/capture.mjs",
+    "capture:watch": "cd .. && .venv/bin/python scripts/capture/watch_footage.py",
+    "render:short": "python3 pitch_sound.py ../data/video/footage/short.wav short && remotion render src/index.jsx Short ../data/video/short.mp4 --public-dir ../data/video/footage",
+    "render:long": "python3 pitch_sound.py ../data/video/footage/long.wav long && remotion render src/index.jsx Long ../data/video/long.mp4 --public-dir ../data/video/footage"
   },
   "dependencies": {
     "@remotion/cli": "4.0.549",
