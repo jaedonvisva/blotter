@@ -1,6 +1,6 @@
-<section class="tile livebox" id="live">
-  <div class="bar"><h2>{{ live_title|default("Live") }}</h2><span class="muted">position value{{ ' of each agent' if live.agents|length > 1 }}, right now</span>
-    <div class="seg" id="win"><button data-w="60">1m</button><button data-w="120">2m</button><button data-w="300">5m</button><button data-w="900">15m</button></div></div>
+<section class="panel livebox" id="live">
+  <div class="head"><h2>{{ live_title|default("Live position") }}</h2><span class="muted">value held{{ ' by each agent' if live.agents|length > 1 }}, against the cap</span>
+    <div class="seg" id="win" style="margin-left:auto"><button data-w="60">1m</button><button data-w="120">2m</button><button data-w="300">5m</button><button data-w="900">15m</button></div></div>
   <div class="keys" id="livekeys"></div>
   <canvas id="livechart" role="img" aria-label="Live position value of each agent against the exposure cap"></canvas>
   <script type="application/json" id="live-data">{{ live|tojson }}</script>

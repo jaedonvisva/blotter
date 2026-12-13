@@ -1,87 +1,85 @@
 {% extends "base.html" %}
 {% block body %}
-{% include "_live.html" %}
-<div class="split">
+<div class="title"><h1>Overview</h1><p>What your agents hold, what they did, and what needs a look.</p></div>
+
+<section class="panel stats" data-region="hero">
+  <div><span>Position held</span><b data-num="t:pos">${{ "{:,.0f}".format(totals.position) }}</b><small>of ${{ "{:,.0f}".format(totals.cap) }} allowed</small></div>
+  <div {% if healthy < total %}class="bad"{% endif %}><span>Agents healthy</span><b data-num="t:ok">{{ healthy }}/{{ total }}</b><small>{{ quiet|length }} not reporting</small></div>
+  <div><span>Orders sent</span><b data-num="t:orders">{{ totals.orders }}</b><small>across all agents</small></div>
+  <div {% if totals.alerts %}class="bad"{% endif %}><span>Alerts</span><b data-num="t:alerts">{{ totals.alerts }}</b><small>{{ open_incidents }} agent{{ "s" if open_incidents != 1 }} with open incidents</small></div>
+</section>
+
+<div class="grid">
+  {% include "_live.html" %}
   <div class="col">
-    <section>
-      <h1>Statistics</h1>
-      <p class="muted" style="margin:4px 0 16px">Position value across all agents against their combined exposure cap, by day</p>
-      {% include "_days.html" %}
-    </section>
-    <div data-region="daychart" data-every="20">{% include "_chart.html" %}</div>
-    <section>
-      <h2>Agents</h2>
-      <div class="cards" data-region="cards">
-      {% for c in cards %}
-        <a class="card" href="/agents/{{ c.id }}" data-key="card:{{ c.id }}" data-sig="{{ c.pulse }}:{{ c.state }}">
-          <header>
-            <span class="avatar">{{ c.initials }}</span>
-            <div class="who"><h3>{{ c.id }}</h3>
-              <span class="tag {{ c.state }}">{{ {"ok":"Healthy","alerting":"Alerting","waiting":"Waiting","silent":"Silent","down":"Down"}[c.state] }}</span>
-              {% if c.fault %}<span class="tag high">Fault {{ c.fault }}</span>{% endif %}</div>
-          </header>
-          <div class="facts">
-            <div><b data-num="{{ c.id }}:pos">${{ "{:,.0f}".format(c.position_usd) }}</b>position</div>
-            <div><b data-num="{{ c.id }}:orders">{{ c.orders_sent }}</b>orders</div>
-            <div {% if c.alerts %}class="bad"{% endif %}><b data-num="{{ c.id }}:alerts">{{ c.alerts }}</b>alerts</div>
-          </div>
-          <div class="dots" title="Latest activity: purple decisions, yellow orders, red rings alerts">
-            {% set base = c.dots_total - c.dots|length %}
-            {% for d in c.dots %}<i class="{{ d.kind }}" data-key="dot:{{ c.id }}:{{ base + loop.index0 }}" data-noflip></i>{% else %}<span class="muted">No activity yet</span>{% endfor %}
-          </div>
-          <div class="meter {% if c.position_usd > c.exposure_cap * 0.8 %}hot{% endif %}"><i style="width:{{ [100, (c.position_usd / c.exposure_cap * 100) if c.exposure_cap else 0]|min|round(1) }}%"></i></div>
-          <footer><span>${{ "{:,.0f}".format(c.position_usd) }} of ${{ "{:,.0f}".format(c.exposure_cap) }} cap</span>
-            <span>{% if c.problem %}<span class="problem">{{ c.problem }}</span>{% elif c.last_seen %}last word {{ c.last_seen }}{% endif %}</span></footer>
-        </a>
-      {% endfor %}
-      </div>
-    </section>
-  </div>
-  <div class="col">
-    <section>
-      <h2>Live feed</h2>
-      <ol class="feed" data-region="feed">
-      {% for i in feed %}
-        <li class="{{ i.tone }}" data-key="{{ i.key }}">
-          <div class="head"><span class="who">{{ i.initials }}</span><span class="k">{{ i.kind }}</span><span class="tm">{{ i.agent }} · {{ i.time }}</span></div>
-          <div class="x" title="{{ i.text }}">{{ i.text }}</div>
-        </li>
-      {% else %}<li class="muted">Nothing has happened yet.</li>{% endfor %}
-      </ol>
-    </section>
-    <section data-region="attention">
-      <h2>Needs attention</h2>
-      <div class="stack">
+    <section class="panel" data-region="attention">
+      <div class="head"><h2>Needs attention</h2></div>
+      <div class="list">
       {% for i in attention %}
-        <a class="row" href="{{ i.link }}" data-key="inc:{{ i.agent }}:{{ i.id }}" data-sig="{{ i.alerts }}">
-          <span class="tag {{ i.severity }}" style="padding:0 7px"></span>
-          <div class="t"><b>{{ i.summary }}</b><span>{{ i.agent }} · {{ i.root_cause }}</span></div>
-          <span class="chip plain">{{ i.alerts }}</span>
+        <a href="{{ i.link }}" data-key="inc:{{ i.agent }}:{{ i.id }}" data-sig="{{ i.alerts }}">
+          <div class="t"><b class="{{ 'bad' if i.severity == 'critical' else 'warn' }}">{{ i.summary }}</b><span>{{ i.agent }} · {{ i.root_cause }}</span></div>
+          <span class="chip">{{ i.alerts }} alert{{ "s" if i.alerts != 1 }}</span>
         </a>
-      {% else %}
-        <div class="row muted">Nothing needs attention.</div>
-      {% endfor %}
+      {% else %}<div class="muted">Nothing needs attention.</div>{% endfor %}
       </div>
     </section>
+    <div data-region="quiet">
     {% if quiet %}
-    <section data-region="quiet">
-      <h2>Not reporting</h2>
-      <div class="stack">
+    <section class="panel">
+      <div class="head"><h2>Not reporting</h2></div>
+      <div class="list">
       {% for c in quiet %}
-        <a class="row" href="/agents/{{ c.id }}"><span class="avatar">{{ c.initials }}</span>
-          <div class="t"><b>{{ c.id }}</b><span>{{ c.problem }}</span></div>
-          <span class="tag {{ c.state }}">{{ c.state|capitalize }}</span></a>
+        <a href="/agents/{{ c.id }}"><div class="t"><b>{{ c.id }}</b><span>{{ c.problem }}</span></div><span class="tag {{ c.state }}">{{ c.state|capitalize }}</span></a>
       {% endfor %}
       </div>
     </section>
     {% endif %}
+    </div>
     {% if gaps %}
-    <section>
-      <h2>Gaps in watching</h2>
-      <div class="stack">{% for g in gaps %}<div class="row"><div class="t"><span style="white-space:normal">{{ g }}</span></div></div>{% endfor %}</div>
+    <section class="panel">
+      <div class="head"><h2>Gaps in watching</h2></div>
+      <div class="list">{% for g in gaps %}<div class="warn">{{ g }}</div>{% endfor %}</div>
     </section>
     {% endif %}
-    <div class="hero" data-region="hero"><b>${{ "{:,.0f}".format(totals.position) }}</b><span>held across {{ total }} agent{{ "s" if total != 1 }}, of ${{ "{:,.0f}".format(totals.cap) }} allowed<br>{{ totals.orders }} orders sent · {{ totals.alerts }} alerts</span></div>
   </div>
+</div>
+
+<section class="panel">
+  <div class="head"><h2>Agents</h2></div>
+  <div class="scroll"><table>
+    <thead><tr><th>Agent</th><th>Status</th><th class="num">Position</th><th>Of cap</th><th class="num">Orders</th><th class="num">Alerts</th><th>Last word (UTC)</th></tr></thead>
+    <tbody data-region="cards">
+    {% for c in cards %}
+      <tr data-key="card:{{ c.id }}" data-sig="{{ c.pulse }}:{{ c.state }}" data-noflip>
+        <td><a href="/agents/{{ c.id }}"><b>{{ c.id }}</b></a></td>
+        <td><span class="tag {{ c.state }}">{{ {"ok":"Healthy","alerting":"Alerting","waiting":"Waiting","silent":"Silent","down":"Down"}[c.state] }}</span>
+          {% if c.fault %} <span class="tag high">Fault {{ c.fault }}</span>{% endif %}</td>
+        <td class="num" data-num="{{ c.id }}:pos">${{ "{:,.0f}".format(c.position_usd) }}</td>
+        <td><span class="meter {% if c.position_usd > c.exposure_cap * 0.8 %}hot{% endif %}"><i style="width:{{ [100, (c.position_usd / c.exposure_cap * 100) if c.exposure_cap else 0]|min|round(1) }}%"></i></span><span class="muted mono">${{ "{:,.0f}".format(c.exposure_cap) }} cap</span></td>
+        <td class="num" data-num="{{ c.id }}:orders">{{ c.orders_sent }}</td>
+        <td class="num {% if c.alerts %}bad{% endif %}" data-num="{{ c.id }}:alerts">{{ c.alerts }}</td>
+        <td>{% if c.problem %}<span class="problem">{{ c.problem }}</span>{% elif c.last_seen %}<span class="mono muted">{{ c.last_seen }}</span>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+
+<div class="grid">
+  <section class="panel">
+    <div class="head"><h2>Statistics</h2><span class="muted">position against the combined cap, by day</span>{% include "_days.html" %}</div>
+    <div data-region="daychart" data-every="20">{% include "_chart.html" %}</div>
+  </section>
+  <section class="panel">
+    <div class="head"><h2>Live feed</h2></div>
+    <ol class="feed" data-region="feed">
+    {% for i in feed %}
+      <li class="{{ i.tone }}" data-key="{{ i.key }}">
+        <div class="line1"><span class="k">{{ i.kind }}</span><span>{{ i.agent }}</span><span class="tm">{{ i.time }}</span></div>
+        <div class="x" title="{{ i.text }}">{{ i.text }}</div>
+      </li>
+    {% else %}<li class="muted">Nothing has happened yet.</li>{% endfor %}
+    </ol>
+  </section>
 </div>
 {% endblock %}

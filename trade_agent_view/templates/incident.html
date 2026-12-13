@@ -1,27 +1,28 @@
 {% extends "base.html" %}
 {% block title %}{{ incident.summary }}{% endblock %}
 {% block body %}
-<header id="header" class="id-head">
+<header id="header" class="title">
   <a class="back" href="/agents/{{ incident.agent_id }}">← {{ incident.agent_id }}</a>
-  <div><span class="tag {{ incident.severity }}">{{ incident.severity|capitalize }}</span></div>
   <h1>{{ incident.summary }}</h1>
-  <div class="muted mono">{{ incident.agent_id }} · {{ incident.started.strftime("%Y-%m-%d") }} (UTC)</div>
+  <span class="tag {{ incident.severity }}">{{ incident.severity|capitalize }}</span>
+  <span class="muted mono end">{{ incident.agent_id }} · {{ incident.started.strftime("%Y-%m-%d") }} (UTC)</span>
 </header>
 
 {% if chain %}
-<section class="tile chain" data-region="chain">
-  <h2>Chain of failures</h2>
-  <p class="muted">The failures in this incident in the order the recorder flagged them. The order shows what followed what, not proof that one caused the next.</p>
+<section class="panel chain" data-region="chain">
+  <div class="head"><h2>Chain of failures</h2></div>
   <ol class="links">
   {% for s in chain %}
     <li><span class="when">{{ s.time }} <em>{{ s.offset }}</em></span><b>{{ s.stage }}</b><span class="what">{{ s.detail }}</span></li>
   {% endfor %}
   </ol>
+  <p class="note">The failures in this incident in the order the recorder flagged them. The order shows what followed what, not proof that one caused the next.</p>
 </section>
 {% endif %}
 
-<div class="cols">
-<section id="timeline" class="tile flush">
+<div class="grid">
+<div class="col">
+<section id="timeline" class="panel">
   <div class="head">Timeline <small>{{ rows|length }} events</small></div>
   <div class="scroll"><table><tbody>
   {% for r in rows %}
@@ -33,7 +34,9 @@
   </tbody></table></div>
 </section>
 
-<section id="ledgers" class="tile flush">
+</div>
+<div class="col">
+<section id="ledgers" class="panel">
   <div class="head">Ledgers at first divergence</div>
   {% for l in ledgers %}
   <div class="ledger"><h3>{{ l.title }}</h3><p>{{ l.subtitle }}</p>
@@ -42,14 +45,15 @@
   {% endfor %}
 </section>
 
-<section id="cause" class="tile">
-  <div class="muted" style="margin-bottom:6px">Root cause</div>
-  <div class="cause"><strong>{{ incident.root_cause }}</strong>
+<section id="cause" class="panel">
+  <div class="head"><h2>Root cause</h2></div>
+  <div class="cause body"><strong>{{ incident.root_cause }}</strong>
     <span class="muted">Suggested fix:</span> {{ incident.suggested_fix }}</div>
 </section>
 </div>
+</div>
 
-<section id="raw" class="tile flush">
+<section id="raw" class="panel rawevents">
   <div class="head">Raw events
     {% if chain_ok %}<small class="good">Hash chain verified</small>
     {% else %}<small class="bad">Hash chain broken at event {{ bad_seq }}: this log has been altered</small>{% endif %}

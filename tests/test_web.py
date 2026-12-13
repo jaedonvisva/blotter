@@ -248,3 +248,14 @@ def test_raw_log_lists_every_event_newest_first_with_filters_and_download(fleet,
     assert bad.status_code == 422 and missing.status_code == 404
     lines = dl.text.strip().splitlines()
     assert len(lines) == total and '"seq":1' in lines[0].replace(" ", "")
+
+
+def test_the_not_reporting_panel_is_always_a_live_region_so_it_can_empty_itself(fleet, tmp_path):
+    a, _ = fleet
+    with web(a) as c:
+        waiting = c.get("/").text
+        play(c, a, tmp_path, "F1")
+        reporting = c.get("/").text
+    assert 'data-region="quiet"' in waiting and "Not reporting" in waiting
+    # a page opened while an agent was waiting only loses the panel if the fresh page still has the region
+    assert 'data-region="quiet"' in reporting and "Not reporting" not in reporting
