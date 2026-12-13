@@ -5,7 +5,7 @@
 AI agents can trade for you. Blotter checks what your agent says against what actually happened on the exchange, and
 alerts you when they disagree. (The repository is `blotter`; the command is `tav`.)
 
-**An early prototype.** Paper money only, Kraken BTC/USD, Claude Code agents, macOS.
+**An early prototype.** Kraken BTC, Claude Code agents, macOS. Mostly tested on paper money; watching a real account is new.
 
 ## What it catches
 
@@ -55,6 +55,17 @@ Your limits are in the `mandate.yaml` file that `connect` names. It checks what 
 Tested with headless `claude -p` runs; interactive sessions and a fresh install on another machine have not been tested
 yet. To run the end-to-end check (about 5 minutes, uses your Claude plan):
 `.venv/bin/python scripts/watch_acceptance.py`
+
+## A real account (new)
+
+`tav connect ~/my-agent --live` watches your real Kraken account instead. Blotter runs four read commands through
+kraken-cli (balance, open orders, closed orders, trade history), so give it a **read-only** API key with Query Funds,
+Query Open Orders & Trades and Query Closed Orders & Trades. Save it yourself with `kraken auth set`; Blotter never
+sees it. The account is read every 20 seconds, so alerts can take that long.
+
+So far, on a real account, reading it and catching a false position report have worked. Unannounced orders and real
+fills have only been tried against made-up data (`scripts/live_reader_check.py`). Keep your agent from trading: orders
+it places on a real account are not yet recognised as its own and would be flagged.
 
 ## The other mode: Blotter in front of the exchange
 

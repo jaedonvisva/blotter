@@ -1,4 +1,6 @@
 """The command Claude Code runs: it notes what happened and never gets in the way."""
+import base64
+import hashlib
 import json
 import subprocess
 import sys
@@ -58,10 +60,12 @@ def test_the_final_message_is_kept_only_for_runs_that_touched_trading(tmp_path):
 
 def test_anything_shaped_like_a_key_is_removed(tmp_path):
     spool = tmp_path / "spool.jsonl"
-    secret = "kQH5HW/8p1uGOVjbgWA7FunAmGO8lsSUXNsu3eow76sz84Q18fWxnyRzBHCd3pd5nE9qa99HAZtuZuj6F1huXg=="
+    # Built here, not written out, so secret scanners do not take these test values for real keys.
+    secret = base64.b64encode(hashlib.sha512(b"made up").digest()).decode()  # the shape of a Kraken secret
+    other = "sk-" + "ant-abc123def456ghi789jkl012"
     order(spool)
     report(spool)
-    hook("Stop", spool, last_assistant_message=f"used {secret} and sk-ant-abc123def456ghi789jkl012")
+    hook("Stop", spool, last_assistant_message=f"used {secret} and {other}")
     message = lines(spool)[-1]["message"]
     assert secret not in message and "abc123def456" not in message and "[removed]" in message
 
