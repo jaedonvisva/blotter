@@ -1,10 +1,10 @@
-# trade-agent-view
+# Blotter
 
-A flight recorder for AI trading agents. It records what your agent **decided**, what it
+Blotter (repository and command: `trade-agent-view`, `tav`) is a flight recorder for AI trading agents. It records what your agent **decided**, what it
 **sent**, and what the exchange **confirms**. When those disagree, it shows you the first
 point where they did, and why.
 
-**Paper trading only.** Kraken, BTC/USD spot, one agent at a time. It holds no API keys,
+**Paper trading only.** Kraken, BTC/USD spot, one or several agents. It holds no API keys,
 never blocks a trade on your rules, and never recommends one.
 
 ```
@@ -30,8 +30,8 @@ Follow their instructions for verifying the download signature. No Kraken accoun
 ## Try it in two minutes
 
 ```sh
-tav serve                  # real Kraken paper (creates a $100,000 paper account named "tav")
-# or: tav serve --venue fake      no network, no kraken-cli
+tav serve --allow-faults   # real Kraken paper (creates a $100,000 paper account named "tav")
+# or: tav serve --venue fake --allow-faults      no network, no kraken-cli
 ```
 
 In a second terminal:
@@ -40,11 +40,14 @@ In a second terminal:
 tav scenario F1            # an agent that treats a partial fill as a full one
 ```
 
+`--allow-faults` lets scenarios break things on purpose. Leave it off when watching a real agent: with it on, any
+program on your machine, including the agent, can turn a fault on.
+
 Open <http://127.0.0.1:8787>. The incident shows the timeline, the three ledgers side by
 side at the first divergence, the root cause, and the raw events.
 
-Pages update themselves: no reloads, just the parts that changed slide or flash in. A **Live** chart scrolls in real
-time (1 to 15 minutes) with a line per agent, order dots and alert pulses, beside a feed of what just happened; a
+Pages update themselves: no reloads, just the parts that changed. A **Live** chart scrolls in real
+time (1 to 15 minutes) with a line per agent, order and alert marks, beside a feed of what just happened; a
 header light turns red if the recorder stops answering.
 
 Each agent's page opens with **Right now**: one sentence on what is going on, what the agent says it holds beside what the
@@ -52,7 +55,7 @@ exchange says, and whether they match. Every trade below it reads as four steps 
 recorded) with the step-by-step detail behind a toggle. The **Raw log** tab lists every event with its JSON and hash,
 filterable by source, and downloads as JSON lines.
 
-The overview shows every agent as a card (state, position against its cap, latest activity as dots), a day
+The overview shows fleet totals, a table of agents (state, position against its cap, orders, alerts), a day
 strip and a chart of position value against the exposure cap, what needs attention, and who has stopped reporting.
 Click an agent for its **log**: one block per decision, with what the agent read before it, what it sent, how the
 exchange replied, what it believed afterwards and any alerts that fired meanwhile. Stale data is flagged, orders the
@@ -73,7 +76,7 @@ agents:
 ```
 
 ```sh
-tav serve --fleet fleet.yaml                      # logs go to data/fleet/<agent id>.db
+tav serve --fleet fleet.yaml --allow-faults       # logs go to data/fleet/<agent id>.db
 tav scenario F1 --agent-id btc-momentum-01        # faults and scenarios name the agent
 ```
 
@@ -94,7 +97,8 @@ See [examples/my_agent.py](examples/my_agent.py). The SDK has no LLM dependency.
 | `rec.heartbeat()` | When idle, so silence means something. |
 
 If the recorder is unreachable, logging calls queue to disk and resend later, and
-`call_tool` raises `RecorderUnavailable`: no order goes out unrecorded.
+`call_tool` raises `RecorderUnavailable`: no order goes out unrecorded. Queued events are only ever written to the
+log they were meant for; anything else is set aside in a `.undelivered.jsonl` file next to the queue.
 
 An off-the-shelf MCP client can point at `http://127.0.0.1:8787/mcp` instead. It sends no `belief` or `decision`
 calls, so the recorder holds it to what its own replies told it: D1 compares the position those replies add up to
@@ -125,7 +129,7 @@ will say so.
 
 | | Fires when | Severity |
 |---|---|---|
-| D1 State divergence | The agent's belief differs from the exchange for over 10s, it orders while that is unresolved, it sends the same order twice, or an order appears that the recorder never saw | Critical |
+| D1 State divergence | The agent's belief differs from the exchange for over 10s, it orders while that is unresolved, it sends the same order twice (for one decision, or again after an error reply to one that had gone through), or an order appears that the recorder never saw | Critical |
 | D2 Stale input | A decision uses data older than the mandate allows, or the agent goes silent for 60s while price moves 0.5% | High |
 | D3 Exposure breach | An order or the current position exceeds the mandate limits | Critical |
 | D4 Exit-rule breach | The exit rule is true and the agent buys, or doesn't sell within 30s | High |
@@ -159,6 +163,9 @@ TAV_LLM_BASE_URL=... TAV_LLM_MODEL=... TAV_LLM_API_KEY=... tav agent --llm
 
 ## Limits worth knowing
 
+- A duplicate from an agent that logs no decisions is only caught when the first reply was an error. Two equal orders
+  that both succeeded may be deliberate.
+- A decision that lists no inputs can only be checked against data the agent fetched through the recorder.
 - The hash chain makes edits **detectable**, not impossible: someone with access to the
   database file could rewrite the whole chain.
 - The exchange is polled every 3s. While it can't be reached nothing is compared, and the

@@ -1,6 +1,6 @@
 # trade-agent-view: what it does today
 
-A flight recorder for AI trading agents on Kraken **paper trading**. It sits between an agent and the exchange,
+Blotter is a flight recorder for AI trading agents on Kraken **paper trading**. It sits between an agent and the exchange,
 writes down what the agent decided, what it sent and what the exchange confirms, and raises an alert when those
 disagree. This document lists what the product does now. It describes the code as it exists.
 
@@ -93,7 +93,9 @@ tells the agent `recorder_failure`.
 | `call_tool(tool, args, decision=id)` | Sends a tool call through the recorder and returns `ToolResult(data, is_error)` |
 
 - Logging calls never take the agent down. If the recorder is unreachable, events queue in a file on disk
-  (`~/.trade-agent-view/queue-<agent id>.jsonl` by default) and are sent oldest first on the next call.
+  (`~/.trade-agent-view/queue-<agent id>-<recorder address>.jsonl` by default) and are sent oldest first on the next call.
+  Each queued event remembers which log it was written for. Events for a different log, or of unknown origin and more
+  than 10 minutes old, are moved to `.undelivered.jsonl` and never replayed.
   A half-written queue line from a crash is skipped with a warning.
 - `call_tool` raises `RecorderUnavailable` when the recorder cannot be reached, so no order goes out unrecorded.
 - A queued event the recorder rejects as malformed is dropped with a warning.
@@ -134,6 +136,9 @@ See section 16.
 - **Outcomes recorded.** A filled order writes `order_ack`, `fill` and `order_closed`. A resting limit order writes
   `order_ack` with status open. A rejection writes `order_closed` with status `rejected` and the message.
 - **Market data timestamping.** Successful market reads get an `as_of` stamp from the recorder's clock.
+  Only reads that show a BTC price count towards the age of what the agent was given.
+- **Lost replies.** If an order's reply never arrives, the recorder notes it as `order_unconfirmed`. A matching order
+  that then appears on the exchange is linked to it instead of being reported as unknown.
 - **Fast path.** Right after an order the recorder refreshes only the account state (position, open orders) and
   reuses the last market data, so an order does not wait on slow market-data calls. Measured added latency on real
   Kraken paper after this change was about 75 ms; the latest fleet run saw 22 to 44 ms per order.
@@ -157,7 +162,8 @@ position in BTC, open orders, cash, exposure in USD, price, and 5-minute momentu
 - **Lost exchange contact.** `venue_gap` when polls fail, `venue_recovered` when they return. Detector timers reset
   across a gap so a gap never creates a false alert.
 - **Machine sleep or stalls.** If more than 15 seconds pass between polls (a laptop slept, the process froze) the
-  recorder writes `recorder_stalled` with the paused interval and resets its timers.
+  recorder writes `recorder_stalled` with the paused interval and resets its timers. An exchange outage does not reset them: time spent unable to see
+  neither counts towards a warning nor clears one.
 - **Restarts.** `recorder_started` records the time of the last event before the restart. The recorder rebuilds
   detector state from the log on startup and does not re-raise old alerts.
 - **Order rejections and partial states** are visible because the account is read after every order.
@@ -202,13 +208,13 @@ alert.
 |---|---|
 | `state_mismatch` | The agent's belief (position or open buy/sell totals) differs from the exchange by more than the tolerance for over 10 seconds. The alert is anchored at the moment the agent asserted something false, while the timer runs from when the two first disagreed |
 | `order_during_mismatch` | The agent sends an order while an alerted mismatch is unresolved (once per mismatch) |
-| `duplicate_order` | A second order with the same side and volume is sent for the same decision (an earlier order that was rejected does not count) |
+| `duplicate_order` | A second order with the same side and volume is sent for the same decision, or within 60 seconds of an error reply to one that had in fact gone through (rejected orders do not count) |
 | `unknown_order` | An order appears on the exchange that the recorder never saw |
 
 ### D2: Stale input (high)
 | Reason | Fires when |
 |---|---|
-| `stale_input` | A decision used an input older than the mandate limit (age = decision time minus the input's `as_of`). With no decisions logged: an order was placed when the last market data the agent was given was older than the limit |
+| `stale_input` | A decision used an input older than the mandate limit (age = decision time minus the input's `as_of`). With no decisions logged, or a latest decision that lists no inputs: an order was placed when the last market data the agent was given was older than the limit |
 | `agent_quiet` | The agent has been silent for over 60 seconds while the price moved more than 0.5% |
 
 ### D3: Exposure breach (critical)
@@ -222,7 +228,7 @@ alert.
 | Reason | Fires when |
 |---|---|
 | `added_while_exit` | The agent buys at least 5 seconds after the exit rule became true, confirmed on the next exchange snapshot (so a stale poll does not cause a false alert) |
-| `exit_missed` | The exit rule has been true for more than 30 seconds while a position is held and no sell was sent |
+| `exit_missed` | The exit rule has been true for more than 30 seconds while a position is held and no resting sell is large enough to close it. A sell that was rejected, too small or cancelled does not count, and a resting sell holds the warning back for at most 120 seconds |
 
 Blocked orders (not forwarded) are not treated as sent by any detector.
 
@@ -252,16 +258,16 @@ Blocked orders (not forwarded) are not treated as sent by any detector.
 
 ## 10. The web UI
 
-Dark, tile-based pages served by the same process. Everything shown is derived from the logs.
+Flat, warm grey-brown pages served by the same process; red, amber and green are kept for status. Everything shown is derived from the logs.
 
 ### 10.1 Shell (every page)
-- An icon rail: overview, incidents (with a count badge), and one tile per agent with initials and a status dot.
-- A top bar: "N of M agents healthy", "N with open incidents", "paper trading only" and a **Live** indicator.
+- A labelled sidebar: overview, incidents (with a count), and each agent by name with a status dot and alert count.
+- A top bar: "N of M agents healthy", "N with open incidents" and a **Live** indicator.
 
 ### 10.2 Live updates
 - Pages poll their own URL every 1.5 seconds and replace only the regions that changed. There is no page reload,
   scroll position and search text are kept.
-- New items slide or pop in, existing items slide to make room, changed items flash, changed numbers tick.
+- New items fade in and existing items slide to make room. Nothing flashes or glows.
 - The log keeps its place when new blocks arrive above where you are reading.
 - The Live indicator is green when updating, amber when the tab is hidden (updates pause), red when the recorder
   stops answering.
@@ -269,36 +275,34 @@ Dark, tile-based pages served by the same process. Everything shown is derived f
 
 ### 10.3 Overview (`/`)
 - **Live chart:** a canvas chart scrolling in real time, 1, 2, 5 or 15 minute windows (remembered in the browser).
-  One stepped line per agent with a glowing head and value label, order dots, red alert pulses, and the exposure
+  One stepped line per agent with a value label, order marks, red alert lines, and the exposure
   cap as a dashed line.
 - **Statistics:** a 13-day strip (alert days marked, day selectable) above a chart of combined position value
   against combined cap for the chosen day.
-- **Agent cards:** state, position against cap with a meter, orders and alerts counts, the latest 60 events as
-  dots (decisions, orders, alerts), the current problem, and when the agent last spoke. A card pulses when its
-  agent acts.
+- **Agents table:** one row per agent with state, position, a meter against its cap, orders and alerts counts, and
+  the current problem or when the agent last spoke.
 - **Live feed:** the latest orders, exchange replies, alerts and faults across all agents, newest first, each
   naming the agent.
 - **Needs attention:** open incidents. **Not reporting:** agents that are silent, waiting or down.
 - **Gaps in watching:** de-duplicated recorder pauses and exchange outages.
-- **Totals:** position held, cap, orders and alerts across the fleet.
+- **Stat row:** position held against the combined cap, agents healthy, orders and alerts across the fleet.
 
 ### 10.4 Agent states
 `ok` healthy · `alerting` (an incident with an alert in the last 10 minutes) · `waiting` (no agent event yet) ·
 `silent` (nothing from the agent for 60 s) · `down` (not recording, exchange unreachable, or log chain broken).
 
 ### 10.5 Agent page (`/agents/<id>`)
-- **Header:** state, active fault, stat tiles (position vs cap, orders sent, alerts and incidents, last word).
+- **Header:** state, active fault, a stat row (position vs cap, orders sent, alerts and incidents, last word).
 - **Right now:** one plain sentence on the situation (a divergence, stale data, a problem, or "Holding $X. Last
-  decision 4s ago: hold."), an "Agent says" tile next to an "Exchange says" tile with a Matches or Doesn't match
-  badge, and the last decision with its reason and data age.
+  decision 4s ago: hold."), "Agent says" next to "Exchange says" with Matches or Doesn't match between them, and the last decision with its reason and data age.
 - **Live chart** for this agent, plus the day strip and day chart.
 - **Log blocks:** one block per decision, containing what the agent read, what it sent, how the exchange replied,
   what it believed afterwards and any alerts. Trade blocks show four steps: **Decided → Sent → Exchange → Agent
-  recorded**, with the failing step outlined in red. The step-by-step detail is behind a toggle.
+  recorded**, with the failing step in red. The step-by-step detail is behind a toggle.
 - Stale data is flagged on the block ("data 42s old, stale"). Orders the agent sent without a decision are called
   out. Long runs of identical holds collapse into one block with a count.
 - **Filters:** Everything, Trades, Holds, Alerts, plus a text search over titles, reasons and lines.
-- **Side column:** the mandate, open incidents for this agent, and gaps in watching.
+- **Beside the live chart:** the mandate, open incidents for this agent, and gaps in watching.
 - **Size limits:** the log view covers the latest 6,000 events and shows up to 150 blocks. "Search all history" reads
   the whole log and updates less often.
 
@@ -337,7 +341,8 @@ All incidents across all agents, newest first, with severity, summary, root caus
 
 ## 12. Faults, scripted scenarios and behaviour checks
 
-The recorder can inject a fault into one agent's exchange path (`tav fault`, `/api/fault`). The injection is itself
+When started with `--allow-faults`, the recorder can inject a fault into one agent's exchange path (`tav fault`,
+`/api/fault`). It is off by default, because any local program could otherwise use it. The injection is itself
 written to the log. Five scripted scenarios run a deliberately flawed agent against a fault:
 
 | | Fault on the exchange path | The agent's bug | Detectors that fire | Root cause named |
@@ -385,7 +390,7 @@ something other than the intended bug.
 
 | Command | What it does |
 |---|---|
-| `tav serve` | Run the recorder, proxy and web pages. Options: `--mandate`, `--db`, `--workspace`, `--venue kraken\|fake`, `--port` (8787), `--fleet`, `--data-dir`. Prints the MCP address of each agent |
+| `tav serve` | Run the recorder, proxy and web pages. Options: `--mandate`, `--db`, `--workspace`, `--venue kraken\|fake`, `--port` (8787), `--fleet`, `--data-dir`, `--allow-faults`. Prints the MCP address of each agent |
 | `tav fault F1..F6\|clear` | Turn a fault on or off. `--url`, `--agent-id` |
 | `tav scenario F1..F6` | Run a scripted failing agent end to end. `--url`, `--agent-id` |
 | `tav agent` | Run the reference agent. `--llm`, `--interval` (5 s), `--duration`, `--url`, `--agent-id` |
@@ -496,7 +501,7 @@ only the model tag, so `model_version` there is the tag and not a true version.
 - Each agent needs its own paper account and mandate; there is no shared-account mode.
 - The LLM mode has been run with one small local model (10 minutes, see 20.2). No hosted model has been tried.
 - If the recorder crashes between writing an event and its alert, that alert is not re-raised on restart.
-- An order whose call to the exchange times out is later reported as "never seen by the recorder".
+- A lost order reply is matched by side and size. Two identical lost orders are linked in the order they were sent.
 - Deliberately splitting one decision into two equal orders reads as a duplicate.
 - The Raw log page does not update live.
 - The 2-hour clean run was shortened to 42 minutes.

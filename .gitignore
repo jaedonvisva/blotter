@@ -6,3 +6,6 @@ __pycache__/
 .pytest_cache/
 *.egg-info/
 data/
+build/
+.DS_Store
+node_modules/
