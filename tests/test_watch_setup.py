@@ -4,13 +4,16 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+from trade_agent_view import cli
 from trade_agent_view.config import load_mandate
 from trade_agent_view.server import create_app
 from trade_agent_view.watch import connect as setup
+from trade_agent_view.watch import live
 from trade_agent_view.watch.notify import desktop_command
 
 from .test_watch_core import Watched
@@ -92,3 +95,41 @@ def test_the_notification_text_cannot_run_as_script():
     command = desktop_command('Blotter', 'x" & (do shell script "touch /tmp/owned") & "')
     assert command[0] == "osascript" and command[-1].startswith('x" & ')
     assert all("touch /tmp/owned" not in part for part in command[:-1])
+
+
+def test_a_real_account_is_connected_without_giving_the_agent_access(tmp_path, capsys, monkeypatch):
+    project, home = tmp_path / "bot", tmp_path / "home"
+    project.mkdir()
+    monkeypatch.setenv("TAV_HOME", str(home))
+    monkeypatch.setattr(cli, "find_binary", lambda name: f"/somewhere/{name}")
+    monkeypatch.setattr(cli, "ensure_workspace", lambda name: pytest.fail("no paper account for a real one"))
+    assert cli.main(["connect", str(project), "--live"]) == 0
+    said = capsys.readouterr().out
+    assert "/somewhere/kraken-mcp -s market\n" in said and "read-only" in said
+    assert setup.load(project, home).live and setup.load(project, home).workspace is None
+
+
+def test_watching_a_real_account_reads_it_and_nothing_else(tmp_path, monkeypatch):
+    project, home = tmp_path / "bot", tmp_path / "home"
+    project.mkdir()
+    monkeypatch.setenv("TAV_HOME", str(home))
+    monkeypatch.setattr(cli, "find_binary", lambda name: f"/somewhere/{name}")
+    setup.connect(project, None, home, live=True)
+    core = cli.build_watch(str(project))
+    assert isinstance(core.venue.journal, live.LiveAccount) and core.venue.market.services == "market"
+
+
+def test_connect_needs_to_know_which_account(tmp_path):
+    for extra in ([], ["--live", "--workspace", "paper"]):
+        with pytest.raises(SystemExit):
+            cli.main(["connect", str(tmp_path), *extra])
+
+
+def test_the_pages_say_when_the_account_is_real(tmp_path):
+    w = Watched(tmp_path)
+    with TestClient(create_app(w.core, poll=False, watch=True), base_url="http://127.0.0.1") as client:
+        assert "Paper trading only" in client.get("/").text
+    w.core.venue.journal.real = True
+    with TestClient(create_app(w.core, poll=False, watch=True), base_url="http://127.0.0.1") as client:
+        page = client.get("/").text
+    assert "Real account, read-only" in page and "Paper trading only" not in page

@@ -39,19 +39,21 @@ class WatchCore(RecorderCore):
 
     async def poll_once(self) -> bool:
         self._note_stall()
-        market = error = None
+        market = error = read_at = None
+        started = self.clock()
         try:
             # Read the account before the spool: a hook writes its line before the order is sent, so every order
             # seen here has already been announced.
             self.venue.journal.refresh()
+            read_at = getattr(self.venue.journal, "read_at", started)
             market = await self._fetch_market()
         except Exception as exc:
             error = exc
         async with self.lock:
-            self._drain()
+            self._drain(read_at)
             return await self._poll(market, error)
 
-    def _drain(self) -> None:
+    def _drain(self, read_at=None) -> None:
         try:
             offset = int(self._read_to.read_text())
         except (OSError, ValueError):
@@ -64,7 +66,13 @@ class WatchCore(RecorderCore):
             return
         for line in chunk.split(b"\n")[:-1]:
             try:
-                self._apply(json.loads(line))
+                item = json.loads(line)
+                # A report is checked against a reading taken after it, so it waits for one. (A real account is
+                # read only every few seconds.) With no reading to be had, it is recorded unchecked instead.
+                if read_at and item.get("tool") == REPORT and item.get("event") == "PreToolUse" \
+                        and parse_ts(item["at"]) > read_at:
+                    break
+                self._apply(item)
             except (ValueError, KeyError, TypeError, AttributeError) as exc:  # a bad line must not stop the watching
                 log.warning("skipping an unreadable hook line: %s", exc)
             offset += len(line) + 1

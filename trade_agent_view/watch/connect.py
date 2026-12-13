@@ -34,7 +34,8 @@ def default_home() -> Path:
 class Watch:
     project: Path
     dir: Path
-    workspace: str
+    workspace: str | None
+    live: bool = False
 
 
 def _dir(project: Path, home: Path) -> Path:
@@ -54,7 +55,8 @@ def _read_json(path: Path) -> dict:
     return data
 
 
-def connect(project: Path, workspace: str, home: Path, every_minutes: float | None = None) -> list[Path]:
+def connect(project: Path, workspace: str | None, home: Path, every_minutes: float | None = None,
+            live: bool = False) -> list[Path]:
     project = Path(project).resolve()
     if not project.is_dir():
         raise SystemExit(f"{project} is not a folder")
@@ -80,7 +82,7 @@ def connect(project: Path, workspace: str, home: Path, every_minutes: float | No
     settings_path.parent.mkdir(exist_ok=True)
     settings_path.write_text(json.dumps(settings, indent=2) + "\n")
     mcp_path.write_text(json.dumps(mcp, indent=2) + "\n")
-    (watch / "config.json").write_text(json.dumps({"project": str(project), "workspace": workspace}) + "\n")
+    (watch / "config.json").write_text(json.dumps({"project": str(project), "workspace": workspace, "live": live}) + "\n")
     mandate = watch / "mandate.yaml"
     if every_minutes or not mandate.exists():
         runs = f"runs:\n  every_minutes: {every_minutes:g}\n  finish_within_minutes: 15\n" if every_minutes else ""
@@ -92,6 +94,6 @@ def load(project: Path, home: Path) -> Watch:
     project = Path(project).resolve()
     watch = _dir(project, Path(home))
     if not (watch / "config.json").exists():
-        raise SystemExit(f"{project} is not connected; run: tav connect {project} --workspace <paper account>")
+        raise SystemExit(f"{project} is not connected; run: tav connect {project} --workspace <paper account> (or --live)")
     config = json.loads((watch / "config.json").read_text())
-    return Watch(project, watch, config["workspace"])
+    return Watch(project, watch, config["workspace"], config.get("live", False))

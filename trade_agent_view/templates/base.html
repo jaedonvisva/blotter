@@ -225,7 +225,7 @@
   <a href="/agents/{{ a.id }}" title="{{ a.id }}: {{ a.state }}" {% if page == 'agent' and current == a.id %}class="here"{% endif %}><span class="dot {{ a.state }}"></span><span class="name">{{ a.id }}</span>
     {% if a.alerts %}<span class="count">{{ a.alerts }}</span>{% endif %}</a>
   {% endfor %}
-  <div class="foot">Paper trading only</div>
+  <div class="foot">{{ "Real account, read-only" if real else "Paper trading only" }}</div>
 </aside>
 <div class="stage">
   <header class="top" data-region="chrome-top">

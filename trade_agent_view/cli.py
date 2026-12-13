@@ -92,12 +92,19 @@ def serve(args) -> int:
 def connect(args) -> int:
     from .watch import connect as setup
 
-    ensure_workspace(args.workspace)
-    written = setup.connect(Path(args.project), args.workspace, setup.default_home(), args.every_minutes)
+    if not args.live:
+        ensure_workspace(args.workspace)
+    written = setup.connect(Path(args.project), args.workspace, setup.default_home(), args.every_minutes,
+                            live=args.live)
     print("Wrote:\n  " + "\n  ".join(str(p) for p in written))
     print("The project also needs Kraken's own connector. If it has none yet:")
-    print(f"  claude mcp add --scope project kraken -- {find_binary('kraken-mcp')} -s market,paper "
-          f"--workspace {args.workspace}")
+    account = "market" if args.live else f"market,paper --workspace {args.workspace}"
+    print(f"  claude mcp add --scope project kraken -- {find_binary('kraken-mcp')} -s {account}")
+    if args.live:
+        print("Blotter reads your real account with Kraken's tool. Create a read-only API key (Query Funds, Query "
+              "Open Orders & Trades, Query Closed Orders & Trades) and save it yourself:")
+        print(f"  {find_binary('kraken')} auth set --api-key <your key>")
+        print("Watching real accounts is new. Keep the agent from trading: its real orders are not recognised yet.")
     print(f"Set your limits in {written[-1]}, then: tav watch {args.project}")
     return 0
 
@@ -107,12 +114,15 @@ def build_watch(project: str, notify=None):
     from .watch import connect as setup
     from .watch.core import WatchCore
     from .watch.journal import JournalVenue, PaperJournal, journal_path
+    from .watch.live import LiveAccount, kraken_reader
     from .watch.notify import desktop
 
     found = setup.load(Path(project), setup.default_home())
     # Market data only, and no account: this process must never hold the paper account the agent trades in.
     market = KrakenVenue(find_binary("kraken-mcp"), None, services="market")
-    venue = JournalVenue(PaperJournal(journal_path(found.workspace)), market)
+    account = (LiveAccount(kraken_reader(find_binary("kraken")), utcnow) if found.live
+               else PaperJournal(journal_path(found.workspace)))
+    venue = JournalVenue(account, market)
     return WatchCore(SQLiteStore(found.dir / "events.db"), venue, load_mandate(found.dir / "mandate.yaml"),
                      Settings(), found.dir / "spool.jsonl", notify=notify or desktop)
 
@@ -203,7 +213,7 @@ def telemetry(args) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="tav", description="Blotter: the verification layer for your trading agent (paper only)")
+    parser = argparse.ArgumentParser(prog="tav", description="Blotter: the verification layer for your trading agent (trades on paper only)")
     sub = parser.add_subparsers(dest="command", required=True)
 
     s = sub.add_parser("serve", help="run the recorder, proxy and web pages")
@@ -219,7 +229,9 @@ def main(argv: list[str] | None = None) -> int:
 
     k = sub.add_parser("connect", help="set a Claude Code project up to be watched")
     k.add_argument("project")
-    k.add_argument("--workspace", required=True, help="the Kraken paper account the agent trades in")
+    which = k.add_mutually_exclusive_group(required=True)
+    which.add_argument("--workspace", help="the Kraken paper account the agent trades in")
+    which.add_argument("--live", action="store_true", help="watch your real Kraken account (read-only)")
     k.add_argument("--every-minutes", type=float, help="warn when a scheduled run does not start")
     k.set_defaults(run=connect)
 

@@ -39,7 +39,8 @@ def router(fleet: dict[str, RecorderCore]) -> APIRouter:
     def shell(data: dict, page: str, current: str | None = None) -> dict:
         cards = [d["card"] for d in data.values()]
         healthy = sum(c["state"] not in ("alerting", "silent", "down") for c in cards)
-        return {"page": page, "current": current, "nav": cards, "healthy": healthy, "total": len(cards),
+        real = any(getattr(getattr(d["core"].venue, "journal", None), "real", False) for d in data.values())
+        return {"page": page, "current": current, "nav": cards, "healthy": healthy, "total": len(cards), "real": real,
                 "open_incidents": sum(c["state"] == "alerting" for c in cards)}
 
     def incident_rows(data: dict, only: str | None = None) -> list[dict]:
