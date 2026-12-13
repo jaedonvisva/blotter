@@ -62,10 +62,12 @@ async def _poll_forever(core: RecorderCore):
         await asyncio.sleep(core.settings.poll_s)
 
 
-def create_app(cores: RecorderCore | list[RecorderCore], poll: bool = True, allow_faults: bool = False) -> FastAPI:
+def create_app(cores: RecorderCore | list[RecorderCore], poll: bool = True, allow_faults: bool = False,
+               watch: bool = False) -> FastAPI:
     """One service for one or more agents. Each agent has its own core: account, mandate, log and detectors.
 
-    Fault injection is off unless asked for: any program on this machine could otherwise break an agent's trading."""
+    Fault injection is off unless asked for: any program on this machine could otherwise break an agent's trading.
+    With watch=True only the pages and status are served: nothing can send an order or add to the log."""
     cores = [cores] if isinstance(cores, RecorderCore) else list(cores)
     fleet: dict[str, RecorderCore] = {}
     for c in cores:
@@ -76,7 +78,7 @@ def create_app(cores: RecorderCore | list[RecorderCore], poll: bool = True, allo
     # One agent keeps the old /mcp address; several get /mcp/<agent id>.
     mcp_apps = [_mcp_server(c).streamable_http_app(
         stateless_http=True, json_response=True,
-        streamable_http_path="/mcp" if single else f"/mcp/{c.mandate.agent_id}") for c in cores]
+        streamable_http_path="/mcp" if single else f"/mcp/{c.mandate.agent_id}") for c in cores] if not watch else []
 
     @contextlib.asynccontextmanager
     async def lifespan(app):
@@ -121,7 +123,12 @@ def create_app(cores: RecorderCore | list[RecorderCore], poll: bool = True, allo
             raise HTTPException(404, f"no agent {agent_id!r}; watching {sorted(fleet)}")
         return fleet[agent_id]
 
-    @app.post("/api/events")
+    # Everything that can write or trade. Left unregistered when only watching.
+    writes = (lambda f: f) if watch else app.post("/api/events")
+    tool_route = (lambda f: f) if watch else app.post("/api/tool")
+    fault_route = (lambda f: f) if watch else app.post("/api/fault")
+
+    @writes
     async def events(body: EventIn):
         if body.agent_id not in fleet:
             raise HTTPException(422, f"this recorder watches {sorted(fleet)}, not {body.agent_id!r}")
@@ -131,7 +138,7 @@ def create_app(cores: RecorderCore | list[RecorderCore], poll: bool = True, allo
             raise HTTPException(422, str(exc)) from exc
         return {"event_id": event.event_id, "log_id": fleet[body.agent_id].log_id()}
 
-    @app.post("/api/tool")
+    @tool_route
     async def tool(body: ToolIn):
         if body.agent_id not in fleet:
             return {"data": {"error": "unknown_agent",
@@ -144,7 +151,7 @@ def create_app(cores: RecorderCore | list[RecorderCore], poll: bool = True, allo
     async def tools():
         return {"tools": await cores[0].venue.list_tools()}
 
-    @app.post("/api/fault")
+    @fault_route
     async def fault(body: FaultIn):
         if not allow_faults:
             raise HTTPException(403, "fault injection is off; start the recorder with: tav serve --allow-faults")

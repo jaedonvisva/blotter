@@ -1,11 +1,11 @@
-"""D1-D4. Fed one event at a time; time comes only from event timestamps, so replays are exact."""
+"""D1-D5. Fed one event at a time; time comes only from event timestamps, so replays are exact."""
 from __future__ import annotations
 
 from .config import Mandate, Settings
 from .events import Event, parse_ts
 from .ledgers import Ledgers
 
-SEVERITY = {"D1": "critical", "D2": "high", "D3": "critical", "D4": "high"}
+SEVERITY = {"D1": "critical", "D2": "high", "D3": "critical", "D4": "high", "D5": "high"}
 
 
 def side_of(intent: Event) -> str | None:
@@ -18,6 +18,11 @@ def _number(value, default=0.0) -> float:
         return float(value)
     except (TypeError, ValueError):
         return default
+
+
+def when(e: Event):
+    """When it happened. Hook events carry their own time: they may be read long after."""
+    return parse_ts(e.payload["at"]) if "at" in e.payload else e.ts
 
 
 def open_totals(open_orders: list[dict]) -> tuple[float, float]:
@@ -43,6 +48,11 @@ class Engine:
         self.last_snapshot: Event | None = None  # kept through gaps: a size limit still needs a price
         self.sold = False
         self.covered_since = None  # when a resting sell large enough to close the position was first seen
+        # Scheduled runs, for agents that are only watched. None of this is forgotten after a gap.
+        self.watching_since = self.last_run = None
+        self.open_runs: dict[str, object] = {}  # session -> when it started
+        self.unreported: set[str] = set()  # sessions with an order and no report since
+        self.run_missed_alerted = False
         self._reset_timers()
 
     def _reset_timers(self):
@@ -139,6 +149,50 @@ class Engine:
                         f"{describe_state(v['position_btc'], v['open_orders'], v['price'])}",
                         "Agent state diverged from exchange state", first)
 
+    # -- watched runs: claims (D1) and the schedule (D5) ----------------------
+
+    def _on_claim(self, e, out, *_):
+        p = e.payload
+        self.unreported.discard(p["session"])
+        if "actual_position_btc" not in p:  # the account could not be read: neither confirmed nor refuted
+            return
+        keys = ("position_btc", "open_buy_btc", "open_sell_btc")
+        if any(abs(p[k] - p[f"actual_{k}"]) > self.settings.tolerance_btc for k in keys):
+            said, real = (f"{p[a]:g} BTC held, {p[b]:g} buying, {p[c]:g} selling" for a, b, c in
+                          (keys, [f"actual_{k}" for k in keys]))
+            self._alert(out, "D1", "false_claim", e, f"Agent reported {said}; the account showed {real}",
+                        "Agent reported something its account does not show")
+
+    def _on_run_started(self, e, out, *_):
+        self.open_runs[e.payload["session"]] = when(e)
+        self.last_run = when(e)
+        self.run_missed_alerted = False
+        self.told_asof = None  # a new run has been told nothing yet
+
+    def _on_run_ended(self, e, out, *_):
+        session = e.payload["session"]
+        self.open_runs.pop(session, None)
+        if session in self.unreported:
+            self.unreported.discard(session)
+            self._alert(out, "D5", "unreported_run", e,
+                        "The run placed orders and ended without saying what it thinks it holds",
+                        "A run could not be checked")
+
+    def _check_runs(self, e: Event, out):
+        self.watching_since = self.watching_since or e.ts
+        every, limit = self.mandate.run_every_minutes, self.mandate.finish_within_minutes
+        for session, started in list(self.open_runs.items()):
+            if limit and (e.ts - started).total_seconds() > limit * 60:
+                del self.open_runs[session]
+                self._alert(out, "D5", "run_unfinished", e, f"A run started and has not finished in {limit:g} min",
+                            "A run did not finish")
+        if every and not self.open_runs and not self.run_missed_alerted:
+            since = max(self.last_run or self.watching_since, self.watching_since)
+            if (e.ts - since).total_seconds() > every * 60 + self.settings.run_grace_s:
+                self.run_missed_alerted = True
+                self._alert(out, "D5", "run_missed", e, f"No run has started; one was expected every {every:g} min",
+                            "A scheduled run did not happen")
+
     def _on_unknown_order(self, e, out, *_):
         self._alert(out, "D1", "unknown_order", e,
                     f"Venue order {e.payload['order_id']} was never sent through the recorder",
@@ -155,7 +209,7 @@ class Engine:
     def _check_told_data(self, e: Event, out):
         if (self.ledgers.decisions and not self.blind_decision) or self.told_asof is None:  # prefer named inputs
             return
-        age, limit = (e.ts - self.told_asof).total_seconds(), self.mandate.max_input_age_seconds
+        age, limit = (when(e) - self.told_asof).total_seconds(), self.mandate.max_input_age_seconds
         if age <= limit:
             self.stale_active = False
         elif not self.stale_active:
@@ -170,6 +224,8 @@ class Engine:
         side = side_of(e)
         if side is None or not e.payload.get("forwarded"):
             return
+        if e.payload.get("session"):
+            self.unreported.add(e.payload["session"])
         args = e.payload["args"]
         volume = _number(args.get("volume"))
         self._check_told_data(e, out)
@@ -185,7 +241,7 @@ class Engine:
                 and _number(p.payload["args"].get("volume")) == volume
                 and not self.ledgers.was_rejected(p.client_order_id)]
         retried = any(p.client_order_id in self.failed_replies and self.ledgers.executed(p.client_order_id)
-                      and (e.ts - p.ts).total_seconds() <= self.settings.duplicate_window_s for p in same)
+                      and (when(e) - when(p)).total_seconds() <= self.settings.duplicate_window_s for p in same)
         if e.decision_id and any(p.decision_id == e.decision_id for p in same):
             detail = f"Second {side} of {volume} BTC for the same decision"
         else:
@@ -252,6 +308,7 @@ class Engine:
 
     def _on_position_snapshot(self, e, out, _):
         v = e.payload
+        self._check_runs(e, out)
         self._check_mismatch(e, out)
         self._check_quiet(e, out)
 

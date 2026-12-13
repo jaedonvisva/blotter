@@ -8,6 +8,7 @@ from .ledgers import Ledgers
 KIND = {"decision": "Decision", "belief": "Agent belief", "order_intent": "Intent", "order_ack": "Venue",
         "agent_told": "Reply",
         "fill": "Venue", "order_closed": "Venue", "unknown_order": "Venue", "order_unconfirmed": "Venue", "position_snapshot": "Venue",
+        "claim": "Agent report", "agent_message": "Agent said", "run_started": "Run", "run_ended": "Run",
         "venue_gap": "Recorder", "venue_recovered": "Recorder", "recorder_started": "Recorder",
         "recorder_stalled": "Recorder"}
 
@@ -83,7 +84,13 @@ class Describer:
             return f"{name} {p['status']}{reason}"
         if e.type == "unknown_order":
             return f"Order {p['order_id']} appeared that the recorder never saw"
-        return {"order_unconfirmed": "No reply from the exchange: outcome unknown",
+        if e.type == "claim":
+            return (f"Says it holds {p['position_btc']:g} BTC, {p.get('open_buy_btc', 0):g} buying, "
+                    f"{p.get('open_sell_btc', 0):g} selling")
+        if e.type == "agent_message":
+            return p["text"][:300]
+        return {"run_started": "Run started", "run_ended": "Run ended",
+                "order_unconfirmed": "No reply from the exchange: outcome unknown",
                 "venue_gap": "Lost contact with the exchange", "venue_recovered": "Exchange contact restored",
                 "recorder_started": "Recorder started",
                 "recorder_stalled": "Recorder paused (machine asleep or stalled)"}.get(e.type, e.type)

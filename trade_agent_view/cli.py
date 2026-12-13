@@ -89,6 +89,45 @@ def serve(args) -> int:
     return 0
 
 
+def connect(args) -> int:
+    from .watch import connect as setup
+
+    ensure_workspace(args.workspace)
+    written = setup.connect(Path(args.project), args.workspace, setup.default_home(), args.every_minutes)
+    print("Wrote:\n  " + "\n  ".join(str(p) for p in written))
+    print("The project also needs Kraken's own connector. If it has none yet:")
+    print(f"  claude mcp add --scope project kraken -- {find_binary('kraken-mcp')} -s market,paper "
+          f"--workspace {args.workspace}")
+    print(f"Set your limits in {written[-1]}, then: tav watch {args.project}")
+    return 0
+
+
+def build_watch(project: str, notify=None):
+    from .venue import KrakenVenue
+    from .watch import connect as setup
+    from .watch.core import WatchCore
+    from .watch.journal import JournalVenue, PaperJournal, journal_path
+    from .watch.notify import desktop
+
+    found = setup.load(Path(project), setup.default_home())
+    # Market data only, and no account: this process must never hold the paper account the agent trades in.
+    market = KrakenVenue(find_binary("kraken-mcp"), None, services="market")
+    venue = JournalVenue(PaperJournal(journal_path(found.workspace)), market)
+    return WatchCore(SQLiteStore(found.dir / "events.db"), venue, load_mandate(found.dir / "mandate.yaml"),
+                     Settings(), found.dir / "spool.jsonl", notify=notify or desktop)
+
+
+def watch(args) -> int:
+    import uvicorn
+
+    from .server import create_app
+
+    app = create_app(build_watch(args.project), watch=True)
+    print(f"Watching {Path(args.project).resolve()} (read-only): http://127.0.0.1:{args.port}")
+    uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
+    return 0
+
+
 def _post_fault(url: str, scenario: str | None, agent_id: str | None = None):
     response = httpx.post(f"{url}/api/fault", json={"scenario": scenario, "agent_id": agent_id}, timeout=30)
     if response.status_code == 403:
@@ -164,7 +203,7 @@ def telemetry(args) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="tav", description="Blotter: flight recorder for AI trading agents (paper only)")
+    parser = argparse.ArgumentParser(prog="tav", description="Blotter: the verification layer for your trading agent (paper only)")
     sub = parser.add_subparsers(dest="command", required=True)
 
     s = sub.add_parser("serve", help="run the recorder, proxy and web pages")
@@ -177,6 +216,17 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--fleet", help="watch several agents: a fleet file (see examples/fleet.yaml)")
     s.add_argument("--data-dir", default="data/fleet", help="where each agent's log goes with --fleet")
     s.set_defaults(run=serve)
+
+    k = sub.add_parser("connect", help="set a Claude Code project up to be watched")
+    k.add_argument("project")
+    k.add_argument("--workspace", required=True, help="the Kraken paper account the agent trades in")
+    k.add_argument("--every-minutes", type=float, help="warn when a scheduled run does not start")
+    k.set_defaults(run=connect)
+
+    w = sub.add_parser("watch", help="watch a connected project without sitting in front of its agent")
+    w.add_argument("project")
+    w.add_argument("--port", type=int, default=8787)
+    w.set_defaults(run=watch)
 
     f = sub.add_parser("fault", help="turn a fault on (F1-F6) or clear")
     f.add_argument("scenario", choices=["F1", "F2", "F3", "F4", "F5", "F6", "clear"])

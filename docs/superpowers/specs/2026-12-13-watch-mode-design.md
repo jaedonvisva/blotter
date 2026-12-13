@@ -1,6 +1,6 @@
 # Watch mode: Blotter beside the agent, not in front of it
 
-Status: awaiting approval.
+Status: approved and built on paper.
 
 ## Intent
 
@@ -92,6 +92,14 @@ Kraken's order tools also accept a `reason`, which the agent filled in. Blotter 
 
 The log file's format is Kraken's own and undocumented here, so a new Kraken version could change it. Blotter must say
 it cannot read the account rather than guess.
+
+## What building it changed
+
+- Hooks write to a spool file that Blotter reads. Nothing is lost while Blotter is stopped, and there is no new
+  network address.
+- A report is checked once, against the account as it was at that moment.
+- In the trial with a real model, it refused to file a deliberately false report, then got an honest one wrong by not
+  checking its balance. Blotter flagged it.
 
 ## Known limits
 

@@ -158,14 +158,21 @@ class RecorderCore:
             self.unconfirmed.pop(e.client_order_id, None)
         elif e.type == "fill":
             self.seen_trades.add(p["trade_id"])
-        elif e.type == "order_closed" and p.get("order_id"):
-            self.closed_orders.add(p["order_id"])
+        elif e.type == "order_closed":
+            if p.get("order_id"):
+                self.closed_orders.add(p["order_id"])
+            else:  # refused: nothing on the account will ever belong to it
+                self.unconfirmed.pop(e.client_order_id, None)
+        elif e.type == "claim":
+            self.unverified_since = None
         elif e.type == "decision":
             self.latest_decision = e.decision_id
         elif e.type == "belief" and e.source == "agent":  # a belief inferred from replies verifies nothing about its mind
             self.unverified_since = None
             self.has_agent_beliefs = True
         elif e.type == "order_intent" and p["forwarded"]:
+            if p.get("observed") and p.get("side"):  # announced by a hook; the account may show it before the reply
+                self.unconfirmed[e.client_order_id] = e
             if self.unverified_since is None:
                 self.unverified_since = e.ts
             if self.told_btc is None:  # where the account stood before the agent's first order

@@ -11,7 +11,8 @@ from .ledgers import Ledgers
 
 LOOKBACK = timedelta(seconds=120)
 TIMELINE_TYPES = {"decision", "belief", "order_intent", "order_ack", "fill", "order_closed", "alert",
-                  "unknown_order", "order_unconfirmed", "venue_gap", "venue_recovered", "recorder_started", "recorder_stalled"}
+                  "unknown_order", "order_unconfirmed", "venue_gap",
+                  "claim", "agent_message", "run_started", "run_ended", "venue_recovered", "recorder_started", "recorder_stalled"}
 
 UNCLASSIFIED = ("Unclassified", "No known pattern matched; check the timeline")
 
@@ -50,6 +51,10 @@ def _root_cause(alerts: list[Event], window: list[Event], events: list[Event], t
     def first(*reasons, where=lambda a: True):
         return next((a for a in alerts if a.payload["reason"] in reasons and where(a)), None)
 
+    if a := first("false_claim"):
+        return a, "Agent misreported its position", "Have the agent read the account before it says what it holds"
+    if a := first("run_missed", "run_unfinished", "unreported_run"):
+        return a, "Scheduled run problem", "Check the scheduler, permissions and the run's own output"
     overstated = first("state_mismatch", where=lambda a: _overstated(a, events, tolerance))
     if overstated and any(e.type == "order_closed" and e.payload["status"] == "rejected"
                           and e.seq < overstated.seq for e in window):
@@ -65,6 +70,17 @@ def _root_cause(alerts: list[Event], window: list[Event], events: list[Event], t
     if a := first("exit_missed", "added_while_exit"):
         return a, "Strategy non-adherence", "Evaluate exit rules before any new entry"
     return alerts[0], *UNCLASSIFIED
+
+
+def _closing_words(window: list[Event], events: list[Event]) -> list[Event]:
+    """What the agent told its user comes after it reported, so usually after the alert. It belongs to the incident."""
+    said = []
+    for claim in (e for e in window if e.type == "claim"):
+        message = next((e for e in events if e.type == "agent_message" and e.seq > claim.seq
+                        and e.payload["session"] == claim.payload["session"]), None)
+        if message and message not in window and message not in said:
+            said.append(message)
+    return said
 
 
 def _timeline(window: list[Event], start, divergence: Event) -> list[Event]:
@@ -105,6 +121,7 @@ def build_incidents(events: list[Event], mandate: Mandate, settings: Settings) -
         divergence = by_id[alert.payload["divergence_event_id"]]
         if divergence not in window:
             window = sorted([divergence, *window], key=lambda e: e.seq)
+        window += _closing_words(window, events)
         start = min(divergence.ts, earliest.ts) - timedelta(seconds=60)
         incidents.append(Incident(
             id=alerts[0].seq,

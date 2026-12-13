@@ -35,8 +35,8 @@ class Venue(Protocol):
 class KrakenVenue:
     """One long-lived `kraken-mcp` subprocess. A failed call drops it; the next call starts a new one."""
 
-    def __init__(self, binary: str, workspace: str, timeout: float = 20.0):
-        self.binary, self.workspace, self.timeout = binary, workspace, timeout
+    def __init__(self, binary: str, workspace: str | None, timeout: float = 20.0, services: str = "market,paper"):
+        self.binary, self.workspace, self.timeout, self.services = binary, workspace, timeout, services
         self._session = None
         self._task: asyncio.Task | None = None
         self._stop: asyncio.Event | None = None
@@ -50,8 +50,8 @@ class KrakenVenue:
         env = {**os.environ, "KRAKEN_NO_ATTRIBUTION": "true", "KRAKEN_NO_UPDATE_CHECK": "true"}
         for key in ("KRAKEN_API_KEY", "KRAKEN_API_SECRET"):
             env.pop(key, None)  # paper trading needs no credentials; never pass any through
-        params = StdioServerParameters(
-            command=self.binary, args=["-s", "market,paper", "--workspace", self.workspace], env=env)
+        account = ["--workspace", self.workspace] if self.workspace else []
+        params = StdioServerParameters(command=self.binary, args=["-s", self.services, *account], env=env)
         try:
             with open(os.devnull, "w") as quiet:
                 async with stdio_client(params, errlog=quiet) as (read, write):

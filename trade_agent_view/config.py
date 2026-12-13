@@ -38,6 +38,8 @@ class Mandate:
     max_order_usd: float = 5000
     max_input_age_seconds: float = 30
     exit_rules: list[ExitRule] = field(default_factory=lambda: [ExitRule()])
+    run_every_minutes: float | None = None  # a scheduled agent: warn when a run does not start
+    finish_within_minutes: float | None = None  # and when one starts and does not end
 
     def to_json(self) -> dict:
         return asdict(self)
@@ -56,6 +58,7 @@ class Settings:
     duplicate_window_s: float = 60  # how soon after an error reply the same order counts as a retry
     incident_window_s: float = 600
     unverified_s: float = 30
+    run_grace_s: float = 30  # how late a scheduled run may be
     stall_s: float = 15  # longer than this between polls means the machine slept or the recorder stalled
 
 
@@ -70,4 +73,6 @@ def load_mandate(path: str | Path) -> Mandate:
         max_order_usd=float(limits.get("max_order_usd", d.max_order_usd)),
         max_input_age_seconds=float(data.get("max_input_age_seconds", d.max_input_age_seconds)),
         exit_rules=[ExitRule(**r) for r in raw.get("exit_rules", [])],
+        run_every_minutes=(raw.get("runs") or {}).get("every_minutes"),
+        finish_within_minutes=(raw.get("runs") or {}).get("finish_within_minutes"),
     )

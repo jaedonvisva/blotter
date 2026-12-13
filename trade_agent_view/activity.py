@@ -37,6 +37,12 @@ def _row(d: Describer, e: Event, max_age: float) -> dict | None:
         kind = "Venue"
     elif e.type == "alert":
         kind = f"Alert ({p['detector']})"
+    elif e.type == "claim":
+        kind = "Report"
+    elif e.type == "agent_message":
+        kind = "Agent said"
+    elif e.type in ("run_started", "run_ended"):
+        kind = "Run"
     elif e.type == "fault_injected":
         return _make(e, "Fault", f"{p['scenario']} injected", note)
     if kind is None:
