@@ -6,7 +6,7 @@ from pathlib import Path
 
 import yaml
 
-from .config import Mandate, load_mandate
+from .config import Mandate, Settings, load_mandate, load_settings
 
 
 @dataclass
@@ -14,6 +14,7 @@ class AgentSpec:
     id: str
     mandate: Mandate
     workspace: str
+    settings: Settings
 
 
 def load_fleet(path: str | Path) -> list[AgentSpec]:
@@ -36,7 +37,8 @@ def load_fleet(path: str | Path) -> list[AgentSpec]:
                 raise SystemExit(f"{path}: no mandate file at {mandate_path} for agent {agent_id!r}")
             mandate = load_mandate(mandate_path)
             mandate.agent_id = agent_id
+            settings = load_settings(mandate_path)
         else:
-            mandate = Mandate(agent_id=agent_id)
-        specs.append(AgentSpec(agent_id, mandate, entry.get("workspace") or f"tav-{agent_id}"))
+            mandate, settings = Mandate(agent_id=agent_id), Settings()
+        specs.append(AgentSpec(agent_id, mandate, entry.get("workspace") or f"tav-{agent_id}", settings))
     return specs

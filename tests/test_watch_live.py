@@ -181,7 +181,7 @@ class Watched:
     def __init__(self, tmp_path):
         self.k, self.spool, self.notes = Kraken(), tmp_path / "spool.jsonl", []
         venue = JournalVenue(live.LiveAccount(self.k.run, self.k.clock), FakeVenue(clock=self.k.clock))
-        self.core = WatchCore(SQLiteStore(tmp_path / "e.db"), venue, Mandate(agent_id="bot", exit_rules=[]),
+        self.core = WatchCore(SQLiteStore(tmp_path / "e.db"), venue, Mandate(agent_id="bot", exit_rules=[], max_order_usd=500, max_exposure_usd=2000),
                               Settings(), self.spool, self.k.clock,
                               notify=lambda title, body: self.notes.append((title, body)))
         asyncio.run(self.core.start())
@@ -223,4 +223,76 @@ def test_an_order_the_agent_never_announced_is_flagged(tmp_path):
     w = Watched(tmp_path)
     w.k.order("O1")
     w.sleep(30)
+    assert w.reasons() == ["unknown_order"]
+
+
+# -- an agent placing real orders --------------------------------------------
+
+
+def order(w, oid="OREAL1", volume=0.001, pair="XBTUSD", type="market", price=None, during=0, reply=True, **extra):
+    """What the hooks and the account see when an agent uses Kraken's real order tool. Replies as kraken-mcp 0.6.0."""
+    args = {"pair": pair, "type": type, "reason": "trend is up", "acknowledged": True, **extra}
+    if volume:
+        args["volume"] = str(volume)
+    if price:
+        args["price"] = str(price)
+    common = {"session_id": "s1", "tool_name": "mcp__kraken__kraken_order_buy", "tool_use_id": oid, "tool_input": args}
+    handle({"hook_event_name": "PreToolUse", **common}, w.spool, w.k.now)
+    if not extra.get("validate"):
+        filled = volume or 0.0001
+        if type == "market":
+            w.k.buy(oid, filled)
+        else:
+            w.k.order(oid, "buy", filled, price, pair=pair)
+    w.sleep(during) if during else None
+    if reply:
+        response = {"mode": "live", "status": "submitted", "order_id": oid, "pair": pair, "side": "buy", "type": type,
+                    "volume": str(volume or 0), "price": str(price) if price else None}
+        if extra.get("validate"):
+            response = {"mode": "live", "status": "validated"}
+        handle({"hook_event_name": "PostToolUse", "tool_response": json.dumps(response), **common}, w.spool, w.k.now)
+    handle({"hook_event_name": "PreToolUse", "session_id": "s1", "tool_name": "mcp__blotter__report_position",
+            "tool_use_id": "r", "tool_input": {"position_btc": 0 if type != "market" or extra.get("validate")
+                                               else volume or 0.0001,
+                                               "open_buy_btc": (volume or 0) if type == "limit" else 0}},
+           w.spool, w.k.now)
+
+
+@pytest.mark.parametrize("case", [
+    {},
+    {"type": "limit", "price": 40000},
+    {"during": 30},  # the account is read while the order's reply is still on its way
+    {"volume": 0, "spend": "5"},
+    {"volume": 0, "spend": "5", "during": 30},
+    {"validate": True},
+    {"type": "limit", "price": 66000, "volume": 0.009, "pair": "XBTCAD"},  # under the limit in US dollars
+])
+def test_the_agents_own_real_orders_are_not_flagged(tmp_path, case):
+    w = Watched(tmp_path)
+    order(w, **case)
+    w.sleep(60)
+    assert w.reasons() == []
+
+
+def test_a_real_order_is_on_the_record_with_why(tmp_path):
+    w = Watched(tmp_path)
+    order(w)
+    w.sleep(60)
+    types = [e.type for e in w.core.events()]
+    assert {"decision", "order_intent", "order_ack", "fill"} <= set(types) and "unknown_order" not in types
+
+
+def test_a_real_order_over_the_limit_is_flagged(tmp_path):
+    w = Watched(tmp_path)
+    order(w, volume=0.02)  # about $1,000 against a $500 limit
+    w.sleep(60)
+    assert "order_too_large" in w.reasons() and "unknown_order" not in w.reasons()
+
+
+def test_an_order_placed_beside_the_agents_is_still_flagged(tmp_path):
+    w = Watched(tmp_path)
+    order(w)
+    w.sleep(30)  # after the agent's report was checked, so the report itself is true
+    w.k.order("OSOMEONE", "sell", 0.001)
+    w.sleep(60)
     assert w.reasons() == ["unknown_order"]

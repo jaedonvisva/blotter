@@ -11,7 +11,8 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-ORDER = ("kraken_paper_buy", "kraken_paper_sell", "kraken_paper_cancel", "kraken_paper_cancel_all")
+ORDER = ("kraken_paper_buy", "kraken_paper_sell", "kraken_paper_cancel", "kraken_paper_cancel_all",
+         "kraken_order_buy", "kraken_order_sell", "kraken_order_cancel", "kraken_order_cancel_all")
 PRICE = ("kraken_ticker", "kraken_ohlc", "kraken_orderbook", "kraken_orderbook_grouped", "kraken_trades",
          "kraken_spreads")
 REPORT = "report_position"

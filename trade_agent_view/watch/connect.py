@@ -8,8 +8,10 @@ import json
 import os
 import shlex
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from pathlib import Path
+
+from ..config import Settings
 
 TOOL_PERMISSION = "mcp__blotter__report_position"
 MARK = "trade_agent_view.watch.hook"
@@ -23,7 +25,15 @@ limits:
 data:
   max_input_age_seconds: 120
 exit_rules: []
-{runs}"""
+{runs}
+# Everything else Blotter does can be changed here. Remove the # to change one.
+settings:
+{settings}"""
+
+
+def _listed() -> str:
+    d = Settings()
+    return "".join(f"  # {f.name}: {json.dumps(getattr(d, f.name))}\n" for f in fields(Settings))
 
 
 def default_home() -> Path:
@@ -86,7 +96,7 @@ def connect(project: Path, workspace: str | None, home: Path, every_minutes: flo
     mandate = watch / "mandate.yaml"
     if every_minutes or not mandate.exists():
         runs = f"runs:\n  every_minutes: {every_minutes:g}\n  finish_within_minutes: 15\n" if every_minutes else ""
-        mandate.write_text(MANDATE.format(name=json.dumps(project.name), runs=runs))
+        mandate.write_text(MANDATE.format(name=json.dumps(project.name), runs=runs, settings=_listed()))
     return [settings_path, mcp_path, mandate]
 
 

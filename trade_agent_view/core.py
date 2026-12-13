@@ -358,7 +358,9 @@ class RecorderCore:
         for coid, sent in list(self.unconfirmed.items()):
             if (self.clock() - sent.ts).total_seconds() > self.settings.duplicate_window_s * 2:
                 continue
-            if sent.payload["side"] == seen["side"] and abs(sent.payload["volume"] - seen["volume"]) < 1e-8:
+            # An order sized in money has no exact BTC size to compare.
+            sized = sent.payload.get("by_value") or abs(sent.payload["volume"] - seen["volume"]) < 1e-8
+            if sent.payload["side"] == seen["side"] and sized:
                 self._write("venue", "order_ack",
                             {"order_id": order_id, "side": seen["side"], "volume": seen["volume"],
                              "price": seen.get("price", 0), "status": status, "recovered": True},

@@ -43,9 +43,11 @@ class LiveAccount:
 
     real = True
 
-    def __init__(self, read: Callable[..., dict], clock: Callable[[], datetime], every: float = 20.0):
+    def __init__(self, read: Callable[..., dict], clock: Callable[[], datetime], every: float = 20.0,
+                 days: float = 1, pages: int = MAX_PAGES):
         self.read, self.clock, self.every = read, clock, every
-        self.since = clock() - timedelta(days=1)  # older orders and trades are history Blotter was not asked to watch
+        self.pages = pages
+        self.since = clock() - timedelta(days=days)  # older history is not what Blotter was asked to watch
         self.read_at: datetime | None = None
         self.loaded = False
         self._tried: datetime | None = None
@@ -73,7 +75,7 @@ class LiveAccount:
 
     def _pages(self, command: str, key: str) -> dict:
         rows: dict = {}
-        for _ in range(MAX_PAGES):
+        for _ in range(self.pages):
             args = ["--start", str(int(self.since.timestamp()))] + (["--offset", str(len(rows))] if rows else [])
             reply = self.read(command, *args)
             page, count = reply[key], int(reply["count"])

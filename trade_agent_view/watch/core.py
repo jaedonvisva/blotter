@@ -113,6 +113,14 @@ class WatchCore(RecorderCore):
         coid, decision_id = f"hook-{use}", f"d-{use}"
         args = item["input"]
         side = "buy" if tool.endswith("_buy") else "sell" if tool.endswith("_sell") else None
+        by_value = False
+        if tool.startswith("kraken_order_"):
+            if args.get("validate"):  # a dry run: nothing is placed
+                return
+            if side:
+                args, by_value = self._in_btc(args)
+                if args is None:
+                    return
         volume = float(args.get("volume", 0)) if side else 0.0
         if item["event"] == "PreToolUse":
             if side and args.get("reason"):  # Kraken's order tools ask why; that is the decision
@@ -120,7 +128,7 @@ class WatchCore(RecorderCore):
                                                   "inputs": [], "client_ts": run["at"]}, decision_id)
             self._write("proxy", "order_intent",
                         {"tool": tool, "args": args, "forwarded": True, "observed": True, "decision_inferred": False,
-                         "side": side, "volume": volume, **run}, decision_id, coid)
+                         "side": side, "volume": volume, "by_value": by_value, **run}, decision_id, coid)
         elif item["event"] == "PostToolUse":
             reply = item.get("response") if isinstance(item.get("response"), dict) else {}
             self._outcome(reply, decision_id, coid)
@@ -139,8 +147,32 @@ class WatchCore(RecorderCore):
                             decision_id, coid)
             self._told(tool, args, ToolResult({"message": message}, True), decision_id, coid)
 
+    def _in_btc(self, args: dict) -> tuple[dict | None, bool]:
+        """A real order's inputs the way the checks read them: a size in BTC, and a price only if it is in dollars.
+        None for another coin, which the account reader leaves out too."""
+        pair = str(args.get("pair", "")).upper().replace("/", "")
+        if not pair.startswith(("BTC", "XBT", "XXBT")):
+            return None, False
+        args = dict(args)
+        by_value = bool(args.get("spend")) or "viqc" in str(args.get("oflags", ""))
+        if by_value:  # sized in money, so the BTC is an estimate from the latest price
+            price = self._market[1] if self._market else 0
+            args["volume"] = str(float(args.get("spend") or args.get("volume") or 0) / price) if price else "0"
+        if not pair.endswith(("USD", "USDC", "USDT")):  # limits are in dollars: value it at the dollar price
+            args.pop("type", None)
+            args["quoted_price"] = args.pop("price", None)
+        return args, by_value
+
     def _outcome(self, reply: dict, decision_id: str, coid: str) -> None:
         """The reply to an order. The account log may have shown the order first, so record only what is new."""
+        if reply.get("mode") == "live":  # fills are read from the account
+            oid = reply.get("order_id")
+            if reply.get("status") == "submitted" and oid and self.known_orders.get(oid) is None \
+                    and reply.get("side") in ("buy", "sell"):
+                self._write("venue", "order_ack",
+                            {"order_id": oid, "side": reply["side"], "volume": float(reply.get("volume") or 0),
+                             "price": float(reply.get("price") or 0), "status": "open"}, decision_id, coid)
+            return
         if reply.get("action") not in ("market_order_filled", "limit_order_placed"):
             return
         oid, filled = reply["order_id"], reply["action"] == "market_order_filled"

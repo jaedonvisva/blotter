@@ -14,13 +14,14 @@ from pathlib import Path
 
 import httpx
 
-from .config import Settings, load_mandate
+from .config import Settings, load_mandate, load_settings
 from .events import utcnow
 from .store import SQLiteStore
 from .telemetry import summarize
 
 DEFAULT_URL = "http://127.0.0.1:8787"
 PAPER_CAPITAL = "100000"
+PAPER_FEE = "0.0026"
 
 
 def find_binary(name: str) -> str:
@@ -35,12 +36,12 @@ def find_binary(name: str) -> str:
     return found
 
 
-def ensure_workspace(name: str):
+def ensure_workspace(name: str, capital: str = PAPER_CAPITAL, fee: str = PAPER_FEE):
     """Create the paper account on first use. It is paper-only: no credentials involved."""
     kraken = find_binary("kraken")
     env = {**os.environ, "KRAKEN_NO_ATTRIBUTION": "true", "KRAKEN_NO_UPDATE_CHECK": "true"}
     if subprocess.run([kraken, "workspace", "show", name, "-o", "json"], env=env, capture_output=True).returncode:
-        made = subprocess.run([kraken, "paper", "init", name, "--capital", PAPER_CAPITAL, "--fee-rate", "0.0026",
+        made = subprocess.run([kraken, "paper", "init", name, "--capital", capital, "--fee-rate", fee,
                                "-o", "json"], env=env, capture_output=True, text=True)
         if made.returncode:
             raise SystemExit(f"could not create paper workspace {name!r}: {made.stderr or made.stdout}")
@@ -67,11 +68,11 @@ def build_cores(args):
         data_dir = Path(args.data_dir)
         data_dir.mkdir(parents=True, exist_ok=True)
         return [RecorderCore(SQLiteStore(data_dir / f"{s.id}.db"), _venue(args.venue, s.workspace), s.mandate,
-                             Settings()) for s in load_fleet(args.fleet)]
+                             s.settings) for s in load_fleet(args.fleet)]
     if not Path(args.mandate).exists():
         raise SystemExit(f"no mandate file at {args.mandate}; pass --mandate (see examples/mandate.yaml)")
     return [RecorderCore(SQLiteStore(args.db), _venue(args.venue, args.workspace), load_mandate(args.mandate),
-                         Settings())]
+                         load_settings(args.mandate))]
 
 
 def serve(args) -> int:
@@ -93,7 +94,7 @@ def connect(args) -> int:
     from .watch import connect as setup
 
     if not args.live:
-        ensure_workspace(args.workspace)
+        ensure_workspace(args.workspace, args.paper_capital, args.paper_fee)
     written = setup.connect(Path(args.project), args.workspace, setup.default_home(), args.every_minutes,
                             live=args.live)
     print("Wrote:\n  " + "\n  ".join(str(p) for p in written))
@@ -104,7 +105,9 @@ def connect(args) -> int:
         print("Blotter reads your real account with Kraken's tool. Create a read-only API key (Query Funds, Query "
               "Open Orders & Trades, Query Closed Orders & Trades) and save it yourself:")
         print(f"  {find_binary('kraken')} auth set --api-key <your key>")
-        print("Watching real accounts is new. Keep the agent from trading: its real orders are not recognised yet.")
+        print("That connector gives the agent prices only. To let it place real orders, use -s market,account,trade and a "
+              "key that can also create and cancel orders, never withdraw. Watching real accounts is new: keep Claude "
+              "Code asking before each order.")
     print(f"Set your limits in {written[-1]}, then: tav watch {args.project}")
     return 0
 
@@ -115,16 +118,22 @@ def build_watch(project: str, notify=None):
     from .watch.core import WatchCore
     from .watch.journal import JournalVenue, PaperJournal, journal_path
     from .watch.live import LiveAccount, kraken_reader
-    from .watch.notify import desktop
+    from .watch.notify import notifier
 
     found = setup.load(Path(project), setup.default_home())
+    settings = load_settings(found.dir / "mandate.yaml")
     # Market data only, and no account: this process must never hold the paper account the agent trades in.
     market = KrakenVenue(find_binary("kraken-mcp"), None, services="market")
-    account = (LiveAccount(kraken_reader(find_binary("kraken")), utcnow) if found.live
-               else PaperJournal(journal_path(found.workspace)))
+    if found.live:
+        account = LiveAccount(kraken_reader(find_binary("kraken")), utcnow, every=settings.account_read_s,
+                              days=settings.history_days, pages=settings.history_pages)
+    else:
+        root = Path(settings.kraken_data_dir).expanduser() if settings.kraken_data_dir else None
+        account = PaperJournal(journal_path(found.workspace, root))
     venue = JournalVenue(account, market)
     return WatchCore(SQLiteStore(found.dir / "events.db"), venue, load_mandate(found.dir / "mandate.yaml"),
-                     Settings(), found.dir / "spool.jsonl", notify=notify or desktop)
+                     settings, found.dir / "spool.jsonl",
+                     notify=notify or notifier(settings.notify_command))
 
 
 def watch(args) -> int:
@@ -132,9 +141,11 @@ def watch(args) -> int:
 
     from .server import create_app
 
-    app = create_app(build_watch(args.project), watch=True)
-    print(f"Watching {Path(args.project).resolve()} (read-only): http://127.0.0.1:{args.port}")
-    uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
+    core = build_watch(args.project)
+    port = args.port or core.settings.port
+    app = create_app(core, watch=True)
+    print(f"Watching {Path(args.project).resolve()} (read-only): http://127.0.0.1:{port}")
+    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
     return 0
 
 
@@ -212,7 +223,7 @@ def telemetry(args) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
+def parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="tav", description="Blotter: the verification layer for your trading agent (trades on paper only)")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -233,11 +244,13 @@ def main(argv: list[str] | None = None) -> int:
     which.add_argument("--workspace", help="the Kraken paper account the agent trades in")
     which.add_argument("--live", action="store_true", help="watch your real Kraken account (read-only)")
     k.add_argument("--every-minutes", type=float, help="warn when a scheduled run does not start")
+    k.add_argument("--paper-capital", default=PAPER_CAPITAL, help="starting money, if the paper account is new")
+    k.add_argument("--paper-fee", default=PAPER_FEE, help="fee rate, if the paper account is new")
     k.set_defaults(run=connect)
 
     w = sub.add_parser("watch", help="watch a connected project without sitting in front of its agent")
     w.add_argument("project")
-    w.add_argument("--port", type=int, default=8787)
+    w.add_argument("--port", type=int, help="default: the port in the project's settings file")
     w.set_defaults(run=watch)
 
     f = sub.add_parser("fault", help="turn a fault on (F1-F6) or clear")
@@ -267,8 +280,11 @@ def main(argv: list[str] | None = None) -> int:
     t = sub.add_parser("telemetry", help="print the numbers for a saved log")
     t.add_argument("--db", default="data/events.db")
     t.set_defaults(run=telemetry)
+    return parser
 
-    args = parser.parse_args(argv)
+
+def main(argv: list[str] | None = None) -> int:
+    args = parser().parse_args(argv)
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(message)s")
     try:
         return args.run(args)

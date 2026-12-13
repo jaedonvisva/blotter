@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import operator
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 import yaml
@@ -60,6 +60,22 @@ class Settings:
     unverified_s: float = 30
     run_grace_s: float = 30  # how late a scheduled run may be
     stall_s: float = 15  # longer than this between polls means the machine slept or the recorder stalled
+    # watch mode: the account, the dashboard, and where things are
+    account_read_s: float = 20  # how often a real account is read; Kraken limits how fast that can be
+    history_days: float = 1  # how far back a real account's orders and trades are read
+    history_pages: int = 10  # and how many pages of them, before giving up
+    port: int = 8787
+    notify_command: list | bool | None = None  # None: macOS notification; a command: run it; false: only print
+    kraken_data_dir: str | None = None  # where kraken-cli keeps paper accounts, if not the macOS default
+
+
+def load_settings(path: str | Path) -> Settings:
+    """The `settings:` part of a mandate file. A name that is not a setting is an error, not ignored."""
+    chosen = (yaml.safe_load(Path(path).read_text()) or {}).get("settings") or {}
+    unknown = set(chosen) - {f.name for f in fields(Settings)}
+    if unknown:
+        raise ValueError(f"unknown setting(s) in {path}: {', '.join(sorted(unknown))}")
+    return Settings(**chosen)
 
 
 def load_mandate(path: str | Path) -> Mandate:
