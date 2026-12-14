@@ -33,3 +33,7 @@ graphify-out/
 
 # local notes
 FEATURES.md
+
+# video and its footage tools: local only
+video/
+scripts/capture/
