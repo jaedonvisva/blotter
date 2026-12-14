@@ -106,6 +106,24 @@ def test_exposure_chart_draws_the_agents_exposure_against_its_cap(tmp_path):
     assert chart["y_labels"][0]["text"] == "$0"
 
 
+def test_exposure_chart_scales_to_the_line_when_the_cap_is_far_above(tmp_path):
+    import re
+    from trade_agent_view.fleetview import FLOOR, TOP
+    w = played(tmp_path, "F1")
+    chart = exposure_chart({"alpha": w.events()}, {"alpha": 1_000_000}, "2026-12-11")
+    assert chart["cap_y"] is None  # off the chart: labelled at the top instead of drawn
+    assert chart["cap_label"] == "$1000k"
+    ys = [float(y) for y in re.findall(r"V(-?[\d.]+)", chart["line"])]
+    assert min(ys) < TOP + (FLOOR - TOP) * 0.4  # the line's high point is in the top part of the chart
+
+
+def test_scale_fits_a_small_position_and_cap():
+    from trade_agent_view.fleetview import _scale
+    assert _scale(4.14, 5) == 6  # not stretched to a fixed minimum
+    assert _scale(2123, 20000) == 3000  # far below the cap: scaled to the position
+    assert _scale(0, 0) == 10
+
+
 def test_exposure_chart_with_no_data_that_day(tmp_path):
     w = played(tmp_path, "F1")
     assert exposure_chart({"alpha": w.events()}, {"alpha": 10000}, "2026-12-01") is None

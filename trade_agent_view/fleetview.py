@@ -1,6 +1,8 @@
 """What the overview and agent pages show: per-agent cards, the day strip and the exposure chart."""
 from __future__ import annotations
 
+import math
+
 from bisect import bisect_left, bisect_right
 from collections import deque
 from datetime import date, datetime, timedelta, timezone
@@ -105,10 +107,18 @@ def _money(v: float, currency: str = "USD") -> str:
 
 
 def _nice_top(v: float) -> float:
-    for step in (10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000, 10000, 20000, 25000, 50000, 100000, 250000, 500000, 1000000):
-        if v <= step * 1.0 and step >= v:
-            return step
-    return v
+    """The first of 1, 1.5, 2, 2.5, 3, 4, 5, 6, 8 (times a power of ten) at or above v."""
+    if v <= 0:
+        return 10
+    power = 10 ** math.floor(math.log10(v))
+    return next(m * power for m in (1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10) if m * power >= v - 1e-9)
+
+
+def _scale(high: float, cap: float) -> float:
+    """Scale to the line; the cap joins the scale only when the line comes near it, so a small position is not flat."""
+    if high > 0 and cap > high * 1.6:
+        return _nice_top(high * 1.18)
+    return _nice_top(max(high, cap) * 1.1) if max(high, cap) > 0 else 10
 
 
 def exposure_chart(events_by_agent: dict[str, list[Event]], caps: dict[str, float], day: str,
@@ -147,7 +157,7 @@ def exposure_chart(events_by_agent: dict[str, list[Event]], caps: dict[str, floa
                 j += 1
             totals[i] += pts[j][1]
     cap = sum(caps[a] for a in series)
-    top = _nice_top(max(cap, max(totals)) * 1.1)
+    top = _scale(max(totals), cap)
 
     def y_of(v: float) -> float:
         return round(FLOOR - v / top * (FLOOR - TOP), 1)
@@ -158,7 +168,7 @@ def exposure_chart(events_by_agent: dict[str, list[Event]], caps: dict[str, floa
     pad = lambda f: (t0 + timedelta(seconds=span * f)).strftime(stamp)  # noqa: E731
     return {
         "line": line, "area": f"{line} V{FLOOR} H{xs[0]} Z",
-        "cap_y": y_of(cap), "floor_y": FLOOR, "left": LEFT, "right": RIGHT,
+        "cap_y": y_of(cap) if cap <= top else None, "top_y": TOP, "floor_y": FLOOR, "left": LEFT, "right": RIGHT,
         "y_labels": [{"y": y_of(v), "text": _money(v, currency)} for v in (0, top / 2, top)],
         "x_labels": [{"x": round(LEFT + f * (RIGHT - LEFT), 1), "text": pad(f)} for f in (0, .25, .5, .75, 1)],
         "alert_marks": [x_of(e.ts) for e in every if e.type == "alert"],

@@ -9,8 +9,12 @@
     {% endfor %}
     <path d="{{ chart.area }}" fill="#f4f1ec" fill-opacity=".06"/>
     <path d="{{ chart.line }}" fill="none" stroke="#f4f1ec" stroke-width="1.8" stroke-linejoin="round"/>
+    {% if chart.cap_y is not none %}
     <line x1="{{ chart.left }}" x2="{{ chart.right }}" y1="{{ chart.cap_y }}" y2="{{ chart.cap_y }}" stroke="#dcaa47" stroke-width="1.6" stroke-dasharray="6 6"/>
     <text x="{{ chart.right }}" y="{{ chart.cap_y - 6 }}" text-anchor="end" style="fill:#dcaa47">cap {{ chart.cap_label }}</text>
+    {% else %}
+    <text x="{{ chart.right }}" y="{{ chart.top_y - 6 }}" text-anchor="end" style="fill:#dcaa47">cap {{ chart.cap_label }} &#8593;</text>
+    {% endif %}
     {% for x in chart.order_marks %}<rect x="{{ x - 1 }}" y="{{ chart.floor_y - 9 }}" width="2" height="9" fill="#a8a097"/>{% endfor %}
     {% for x in chart.alert_marks %}<rect x="{{ x - 1.5 }}" y="{{ chart.floor_y - 30 }}" width="3" height="30" fill="#e5675a"/>{% endfor %}
     {% for l in chart.x_labels %}<text x="{{ l.x }}" y="{{ chart.floor_y + 22 }}" text-anchor="{{ 'start' if loop.first else 'end' if loop.last else 'middle' }}">{{ l.text }}</text>{% endfor %}
