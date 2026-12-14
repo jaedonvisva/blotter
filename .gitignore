@@ -30,3 +30,6 @@ build/
 .superpowers/
 graphify-out/
 .DS_Store
+
+# local notes
+FEATURES.md
