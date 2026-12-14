@@ -5,8 +5,10 @@ from datetime import timedelta
 
 import pytest
 
+from trade_agent_view.activity import _decision_title
 from trade_agent_view.coins import money, split_pair
 from trade_agent_view.config import Mandate, Settings, load_mandate
+from trade_agent_view.present import Describer
 from trade_agent_view.store import SQLiteStore
 from trade_agent_view.venue import ToolResult
 from trade_agent_view.watch import live
@@ -331,3 +333,14 @@ def test_a_new_schedule_keeps_the_currency(project):
     cli.main(["connect", str(project), "--live", "--currency", "EUR"])
     cli.main(["connect", str(project), "--live", "--every-minutes", "30"])
     assert load_mandate(mandate_of(project)).currency == "EUR"
+
+
+def test_a_decision_is_described_with_the_coin_it_was_about(tmp_path):
+    w = Watched(tmp_path)
+    w.buy("O1", "ETH", 0.5, reason="trend is up")
+    w.sleep(12)
+
+    events = w.core.events()
+    decision = next(e for e in events if e.type == "decision")
+    for said in (Describer(events).text(decision), _decision_title(decision, Describer(events))):
+        assert "ETH" in said and "BTC" not in said and "$0" not in said

@@ -197,8 +197,9 @@ class WatchCore(RecorderCore):
         volume = size.get("volume", 0.0)
         if item["event"] == "PreToolUse":
             if side and args.get("reason"):  # Kraken's order tools ask why; that is the decision
-                self._write("agent", "decision", {"action": side, "size_btc": volume, "why": str(args["reason"]),
-                                                  "inputs": [], "client_ts": run["at"]}, decision_id)
+                self._write("agent", "decision",
+                            {"action": side, "size_btc": volume, "coin": size.get("coin"), "why": str(args["reason"]),
+                             "inputs": [], "client_ts": run["at"]}, decision_id)
             self._write("proxy", "order_intent",
                         {"tool": tool, "args": args, "forwarded": True, "observed": True, "decision_inferred": False,
                          "side": side, **size, **run}, decision_id, coid)

@@ -233,7 +233,7 @@ def telemetry(args) -> int:
 
 
 def parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="tav", description="Blotter: the verification layer for your trading agent (trades on paper only)")
+    parser = argparse.ArgumentParser(prog="tav", description="Blotter: the verification layer for your trading agent")
     sub = parser.add_subparsers(dest="command", required=True)
 
     s = sub.add_parser("serve", help="run the recorder, proxy and web pages")
