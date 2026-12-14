@@ -80,7 +80,7 @@ class Watched:
         use, oid = f"t{self.n}", f"PAPER-{self.n:05d}"
         args = {"pair": "BTCUSD", "volume": str(volume), "type": "limit", "price": str(price)}
         self.hook("PreToolUse", session, tool_name="mcp__kraken__kraken_paper_buy", tool_use_id=use, tool_input=args)
-        self.log("order_submitted", order={"id": oid, "side": "buy", "volume": str(volume), "price": str(price)})
+        self.log("order_submitted", order={"id": oid, "side": "buy", "pair": "BTCUSD", "volume": str(volume), "price": str(price)})
         self.balances()
         self.hook("PostToolUse", session, tool_name="mcp__kraken__kraken_paper_buy", tool_use_id=use,
                   tool_input=args, tool_response=json.dumps(
@@ -139,7 +139,7 @@ def test_a_resting_order_that_fills_later_does_not_make_a_true_report_false(tmp_
     w.end_run()
     w.sleep(30)
     w.btc = 0.01
-    w.log("order_filled", trade={"id": "T9", "order_id": oid, "side": "buy", "volume": "0.01", "price": "10000",
+    w.log("order_filled", trade={"id": "T9", "order_id": oid, "side": "buy", "pair": "BTCUSD", "volume": "0.01", "price": "10000",
                                  "fee": "0.1"})
     w.balances()
     w.sleep(30)
@@ -160,7 +160,7 @@ def test_a_report_is_checked_against_the_account_as_it_was_then(tmp_path):
 
 def test_an_order_nothing_announced_is_flagged(tmp_path):
     w = Watched(tmp_path)
-    w.log("order_filled", trade={"id": "T1", "order_id": "PAPER-X", "side": "buy", "volume": "0.01",
+    w.log("order_filled", trade={"id": "T1", "order_id": "PAPER-X", "side": "buy", "pair": "BTCUSD", "volume": "0.01",
                                  "price": "50000", "fee": "0.1"})
     w.btc = 0.01
     w.balances()

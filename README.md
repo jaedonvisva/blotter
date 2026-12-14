@@ -5,7 +5,7 @@
 AI agents can trade for you. Blotter checks what your agent says against what actually happened on the exchange, and
 alerts you when they disagree. (The repository is `blotter`; the command is `tav`.)
 
-**An early prototype.** Kraken BTC, Claude Code agents, macOS. Mostly tested on paper money; real accounts are new.
+**An early prototype.** Kraken spot, Claude Code agents, macOS. Mostly tested on paper money; real accounts are new.
 
 ## What it catches
 
@@ -57,7 +57,7 @@ It checks what the agent reports through the `report_position` tool, not the wor
 
 | Part | What it sets |
 |---|---|
-| `limits` | the largest order and the most held, in US dollars |
+| `limits` | the largest order and the most held, and the currency they are in (USD, CAD, EUR and so on) |
 | `runs` | how often a scheduled agent should run, and how long it may take |
 | `data` | how old the prices behind an order may be |
 | `settings` | every other number (all listed in the file, commented out): how often a real account is read, how far back, the dashboard port, detection timings |
@@ -67,7 +67,14 @@ It checks what the agent reports through the `report_position` tool, not the wor
 On the command line: `--workspace` or `--live`, `--every-minutes`, `--paper-capital`, `--paper-fee`, `watch --port`. The
 `TAV_HOME` and `TAV_KRAKEN_DIR` variables move Blotter's files and point it at kraken-cli. Restart `watch` after a change.
 
-**Not configurable yet:** the coin is BTC and limits are in US dollars.
+`connect --currency CAD` sets the currency from the start.
+
+### Every coin
+
+`watch` follows every coin on the account and every order, whatever the pair. Each coin is valued at Kraken's public price
+in your currency (through US dollars if Kraken has no direct pair), and the agent reports what it holds coin by coin.
+Cash is not counted. A coin Kraken gives no price for is named on the dashboard and left out of the totals, and buying it
+raises an alert that the order could not be checked. Margin, futures and tokenised stocks are not covered.
 
 Tested with headless `claude -p` runs; interactive sessions and a fresh install on another machine have not been tested
 yet. To run the end-to-end check (about 5 minutes, uses your Claude plan):
@@ -86,7 +93,7 @@ fills have only been tried against made-up data (`scripts/live_reader_check.py`)
 **Letting your agent place real orders** is possible but has not been tried with real money. Give its connector
 `-s market,account,trade`, and use a key that can also create and cancel orders, never withdraw. Keep Claude Code asking
 you before each order. Blotter only watches: it cannot stop one. It recognises `kraken_order_buy`, `sell`, `cancel` and
-`cancel_all` on BTC pairs; batched or edited orders are flagged as unannounced.
+`cancel_all`; batched or edited orders are flagged as unannounced.
 
 ## The other mode: Blotter in front of the exchange
 

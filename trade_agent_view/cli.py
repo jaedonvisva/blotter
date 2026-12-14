@@ -64,14 +64,19 @@ def build_cores(args):
     from .core import RecorderCore
     from .fleet import load_fleet
 
+    def only_usd(mandate):
+        if mandate.currency != "USD":
+            raise SystemExit("`tav serve` judges limits only in USD; other currencies need `tav watch`")
+        return mandate
+
     if getattr(args, "fleet", None):
         data_dir = Path(args.data_dir)
         data_dir.mkdir(parents=True, exist_ok=True)
-        return [RecorderCore(SQLiteStore(data_dir / f"{s.id}.db"), _venue(args.venue, s.workspace), s.mandate,
+        return [RecorderCore(SQLiteStore(data_dir / f"{s.id}.db"), _venue(args.venue, s.workspace), only_usd(s.mandate),
                              s.settings) for s in load_fleet(args.fleet)]
     if not Path(args.mandate).exists():
         raise SystemExit(f"no mandate file at {args.mandate}; pass --mandate (see examples/mandate.yaml)")
-    return [RecorderCore(SQLiteStore(args.db), _venue(args.venue, args.workspace), load_mandate(args.mandate),
+    return [RecorderCore(SQLiteStore(args.db), _venue(args.venue, args.workspace), only_usd(load_mandate(args.mandate)),
                          load_settings(args.mandate))]
 
 
@@ -96,7 +101,7 @@ def connect(args) -> int:
     if not args.live:
         ensure_workspace(args.workspace, args.paper_capital, args.paper_fee)
     written = setup.connect(Path(args.project), args.workspace, setup.default_home(), args.every_minutes,
-                            live=args.live)
+                            live=args.live, currency=args.currency)
     print("Wrote:\n  " + "\n  ".join(str(p) for p in written))
     print("The project also needs Kraken's own connector. If it has none yet:")
     account = "market" if args.live else f"market,paper --workspace {args.workspace}"
@@ -130,8 +135,12 @@ def build_watch(project: str, notify=None):
     else:
         root = Path(settings.kraken_data_dir).expanduser() if settings.kraken_data_dir else None
         account = PaperJournal(journal_path(found.workspace, root))
+    mandate = load_mandate(found.dir / "mandate.yaml")
+    if mandate.exit_rules:
+        raise SystemExit("exit rules work only with `tav serve` (Bitcoin only); remove them from "
+                         f"{found.dir / 'mandate.yaml'}")
     venue = JournalVenue(account, market)
-    return WatchCore(SQLiteStore(found.dir / "events.db"), venue, load_mandate(found.dir / "mandate.yaml"),
+    return WatchCore(SQLiteStore(found.dir / "events.db"), venue, mandate,
                      settings, found.dir / "spool.jsonl",
                      notify=notify or notifier(settings.notify_command))
 
@@ -244,6 +253,7 @@ def parser() -> argparse.ArgumentParser:
     which.add_argument("--workspace", help="the Kraken paper account the agent trades in")
     which.add_argument("--live", action="store_true", help="watch your real Kraken account (read-only)")
     k.add_argument("--every-minutes", type=float, help="warn when a scheduled run does not start")
+    k.add_argument("--currency", help="what your limits are in, such as CAD or EUR (USD unless you say)")
     k.add_argument("--paper-capital", default=PAPER_CAPITAL, help="starting money, if the paper account is new")
     k.add_argument("--paper-fee", default=PAPER_FEE, help="fee rate, if the paper account is new")
     k.set_defaults(run=connect)

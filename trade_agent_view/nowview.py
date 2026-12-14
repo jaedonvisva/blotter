@@ -4,9 +4,10 @@ from __future__ import annotations
 from datetime import datetime
 
 from .activity import _decision_title, data_age, model_of
+from .coins import held_value
 from .config import Mandate
 from .events import Event
-from .present import Describer, usd
+from .present import Describer
 
 
 def ago(now: datetime, then: datetime) -> str:
@@ -28,10 +29,10 @@ def now_panel(events: list[Event], mandate: Mandate, now: datetime, card: dict) 
     decision, alert = _latest(events, "decision"), _latest(events, "alert")
     d = Describer(events)
     if snap:
-        d.price = snap.payload["price"]
-    held = abs(snap.payload["position_btc"] * d.price) if snap else 0.0
-    exchange = {"position": usd(held), "orders": d.open_orders(snap.payload["open_orders"])} if snap else None
-    agent = ({"position": usd(abs(belief.payload["position_btc"] * d.price)),
+        d.see(snap.payload)
+    held = held_value(snap.payload) if snap else 0.0
+    exchange = {"position": d.position(snap.payload), "orders": d.open_orders(snap.payload["open_orders"])} if snap else None
+    agent = ({"position": d.money(abs(belief.payload["position_btc"] * d.price)),
               "orders": d.open_orders(belief.payload["open_orders"])} if belief and snap else None)
     match = None
     if agent and exchange:
@@ -63,4 +64,4 @@ def now_panel(events: list[Event], mandate: Mandate, now: datetime, card: dict) 
         headline = f"{holding}." + (f" Last decision {last['ago']}: {last['title'].lower()}." if last else "")
         tone = "ok"
     return {"headline": headline, "tone": tone, "agent": agent, "exchange": exchange, "match": match,
-            "told": bool(belief and belief.payload.get("inferred")), "last_decision": last, "price": usd(d.price) if snap else None}
+            "told": bool(belief and belief.payload.get("inferred")), "last_decision": last, "price": d.money(d.price) if snap and d.price else None}

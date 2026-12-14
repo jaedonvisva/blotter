@@ -8,7 +8,7 @@ import pytest
 
 from trade_agent_view.config import Mandate, Settings
 from trade_agent_view.store import SQLiteStore
-from trade_agent_view.venue import FakeVenue
+from trade_agent_view.venue import ToolResult
 from trade_agent_view.watch import live
 from trade_agent_view.watch.core import WatchCore
 from trade_agent_view.watch.hook import handle
@@ -69,7 +69,8 @@ def test_balances_and_orders_are_read(tmp_path):
     state = account(k).state()
     assert float(state["balances"]["BTC"]["total"]) == pytest.approx(0.0004)
     assert float(state["balances"]["USD"]["total"]) == 20
-    assert state["open_orders"] == [{"order_id": "O1", "side": "buy", "volume": 0.0002, "price": 30000.0}]
+    assert state["open_orders"] == [{"order_id": "O1", "side": "buy", "coin": "BTC", "quote": "USD", "volume": 0.0002,
+                                     "price": 30000.0}]
 
 
 def test_the_account_as_it_stood_before_a_fill(tmp_path):
@@ -94,12 +95,12 @@ def test_a_cancelled_order_is_listed_as_cancelled():
     assert [c["id"] for c in state["cancelled"]] == ["O1"] and state["open_orders"] == []
 
 
-def test_other_coins_are_left_out():
+def test_every_coin_is_read():
     k = Kraken()
     k.order("O1", pair="ETHUSD")
-    k.balance["ETH"] = 1.5
+    k.balance["XETH"] = 1.5
     state = account(k).state()
-    assert state["open_orders"] == [] and float(state["balances"]["BTC"]["total"]) == 0
+    assert [o["coin"] for o in state["open_orders"]] == ["ETH"] and float(state["balances"]["ETH"]["total"]) == 1.5
 
 
 def test_long_histories_are_read_to_the_end():
@@ -177,10 +178,23 @@ def test_a_refusal_from_the_tool_is_reported(tmp_path):
 # -- watching a real account -------------------------------------------------
 
 
+class Market:
+    """Kraken's public prices: only the pairs it really has."""
+
+    async def call(self, tool, args):
+        price = {"BTCUSD": 50000.0, "USDCAD": 1.4}.get(args["pairs"][0])
+        if price is None:
+            return ToolResult({"error": "api", "message": "EQuery:Unknown asset pair"}, True)
+        return ToolResult({"pair": {"last_price": price}})
+
+    async def close(self):
+        pass
+
+
 class Watched:
     def __init__(self, tmp_path):
         self.k, self.spool, self.notes = Kraken(), tmp_path / "spool.jsonl", []
-        venue = JournalVenue(live.LiveAccount(self.k.run, self.k.clock), FakeVenue(clock=self.k.clock))
+        venue = JournalVenue(live.LiveAccount(self.k.run, self.k.clock), Market())
         self.core = WatchCore(SQLiteStore(tmp_path / "e.db"), venue, Mandate(agent_id="bot", exit_rules=[], max_order_usd=500, max_exposure_usd=2000),
                               Settings(), self.spool, self.k.clock,
                               notify=lambda title, body: self.notes.append((title, body)))
@@ -216,7 +230,7 @@ def test_a_report_waits_for_a_reading_taken_after_it(tmp_path):
     w.report(0.0001)
     w.sleep(30)
     assert "false_claim" not in w.reasons()
-    assert [e.payload["actual_position_btc"] for e in w.core.events() if e.type == "claim"] == [0.0001]
+    assert [e.payload["actual"][0]["amount"] for e in w.core.events() if e.type == "claim"] == [0.0001]
 
 
 def test_an_order_the_agent_never_announced_is_flagged(tmp_path):

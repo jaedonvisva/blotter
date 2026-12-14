@@ -16,8 +16,8 @@ ORDER = ("kraken_paper_buy", "kraken_paper_sell", "kraken_paper_cancel", "kraken
 PRICE = ("kraken_ticker", "kraken_ohlc", "kraken_orderbook", "kraken_orderbook_grouped", "kraken_trades",
          "kraken_spreads")
 REPORT = "report_position"
-ASK = ("Before finishing, call the report_position tool with what you think the account holds now: total BTC, and "
-       "the BTC still waiting in open buy and sell orders.")
+ASK = ("Before finishing, call the report_position tool with what you think the account holds now: each coin and "
+       "its amount, and any amount still waiting in open buy and sell orders.")
 # Long runs of key-like characters containing both letters and digits, and the common "sk-" style.
 SECRET = re.compile(r"\bsk-[A-Za-z0-9_-]{8,}|(?<![A-Za-z0-9+/=_-])(?=[A-Za-z+/=_-]*\d)(?=[0-9+/=_-]*[A-Za-z])"
                     r"[A-Za-z0-9+/=_-]{24,}")

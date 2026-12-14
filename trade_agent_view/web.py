@@ -8,6 +8,8 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import HTMLResponse, PlainTextResponse
 from jinja2 import Environment, PackageLoader
 
+from .coins import money
+
 from .activity import filter_blocks, trace
 from .chain import build_chain
 from .core import RecorderCore
@@ -16,6 +18,7 @@ from .nowview import now_panel
 from .present import Describer, gaps, ledger_columns, timeline_rows
 
 templates = Environment(loader=PackageLoader("trade_agent_view"), autoescape=True)
+templates.globals["money"] = money
 Day = Annotated[str | None, Query(pattern=r"^\d{4}-\d{2}-\d{2}$")]
 SHOW = Literal["all", "trades", "holds", "alerts"]
 SCOPE = Literal["recent", "all"]
@@ -49,11 +52,15 @@ def router(fleet: dict[str, RecorderCore]) -> APIRouter:
                 for a, d in data.items() if only in (None, a) for i in d["incidents"]]
         return sorted(rows, key=lambda r: r["started"], reverse=True)
 
+    def currency_of(data: dict) -> str:
+        return next((d["core"].mandate.currency for d in data.values()), "USD")
+
     def live(data: dict, only: str | None = None) -> dict:
         chosen = {a: d for a, d in data.items() if only in (None, a)}
         now = max(d["core"].clock() for d in chosen.values())
         return live_data({a: d["events"] for a, d in chosen.items()},
-                         {a: d["core"].mandate.max_exposure_usd for a, d in chosen.items()}, now)
+                         {a: d["core"].mandate.max_exposure_usd for a, d in chosen.items()}, now,
+                         currency=currency_of(chosen))
 
     def pick_day(logs: list[list], day: str | None) -> tuple[list[dict], str]:
         days = day_strip(logs)
@@ -66,11 +73,13 @@ def router(fleet: dict[str, RecorderCore]) -> APIRouter:
         days, selected = pick_day([d["events"] for d in data.values()], day)
         cards = [d["card"] for d in data.values()]
         chart = exposure_chart({a: d["events"] for a, d in data.items()},
-                               {a: d["core"].mandate.max_exposure_usd for a, d in data.items()}, selected)
+                               {a: d["core"].mandate.max_exposure_usd for a, d in data.items()}, selected,
+                               currency_of(data))
         return templates.get_template("overview.html").render(
             **shell(data, "overview"), cards=cards, days=days, day=selected, chart=chart,
             live=live(data), feed=live_feed({a: d["events"] for a, d in data.items()}),
             attention=incident_rows(data)[:6], quiet=[c for c in cards if c["problem"]],
+            currency=currency_of(data),
             totals={"position": sum(c["position_usd"] for c in cards), "cap": sum(c["exposure_cap"] for c in cards),
                     "orders": sum(c["orders_sent"] for c in cards), "alerts": sum(c["alerts"] for c in cards)},
             gaps=list(dict.fromkeys(g for d in data.values() for g in gaps(d["events"])[-3:]))[:6])
@@ -97,12 +106,12 @@ def router(fleet: dict[str, RecorderCore]) -> APIRouter:
         return templates.get_template("agent.html").render(
             **shell(data, "agent", agent_id), card=d["card"], now=now_panel(events, m, core.clock(), d["card"]),
             days=days, day=selected, live=live(data, agent_id),
-            chart=exposure_chart({agent_id: events}, {agent_id: m.max_exposure_usd}, selected),
+            chart=exposure_chart({agent_id: events}, {agent_id: m.max_exposure_usd}, selected, m.currency),
             blocks=blocks[:BLOCK_LIMIT], matched=len(blocks), show=show, q=q, scope=scope, recent=recent,
             recent_events=RECENT_EVENTS, poll_ms=15000 if scope == "all" else 1500,
             incidents=incident_rows(data, agent_id),
             mandate={"exposure": m.max_exposure_usd, "order": m.max_order_usd, "age": m.max_input_age_seconds,
-                     "instruments": ", ".join(m.instruments),
+                     "instruments": "every coin" if hasattr(core.venue, "journal") else ", ".join(m.instruments),
                      "exits": [f"{r.signal} {r.condition} \u2192 {r.action}" for r in m.exit_rules]},
             gaps=gaps(events)[-5:][::-1])
 
@@ -135,10 +144,10 @@ def router(fleet: dict[str, RecorderCore]) -> APIRouter:
         price_at = {}  # the price each event was read at, so dollar amounts are right even for old rows
         for e in events:
             if e.type == "position_snapshot":
-                describer.price = e.payload["price"]
-            price_at[e.seq] = describer.price
+                describer.see(e.payload)
+            price_at[e.seq] = (describer.price, dict(describer.prices))
         for e in page:
-            describer.price = price_at[e.seq]
+            describer.price, describer.prices = price_at[e.seq]
             rows.append({"seq": e.seq, "time": e.ts.strftime("%H:%M:%S"), "source": e.source, "type": e.type,
                          "text": summary(describer, e), "alert": e.type == "alert", "hash": e.hash[:12],
                          "json": json.dumps(e.to_json(), indent=2)})

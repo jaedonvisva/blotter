@@ -7,6 +7,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from .core import RecorderCore
 from .activity import _row, tail_of
+from .coins import SIGNS, held_value
 from .events import Event
 from .present import Describer
 from .incidents import Incident
@@ -69,7 +70,7 @@ def agent_card(core: RecorderCore, events: list[Event], incidents: list[Incident
         "id": core.mandate.agent_id, "state": state, "problem": problem, "fault": status["fault"],
         "orders_sent": orders, "alerts": alerts, "incidents": len(incidents),
         "incident_link": f"/agents/{core.mandate.agent_id}/incidents/{incidents[-1].id}" if incidents else None,
-        "position_usd": abs(last["position_btc"] * last["price"]) if last else 0.0,
+        "position_usd": held_value(last) if last else 0.0, "currency": core.mandate.currency,
         "exposure_cap": core.mandate.max_exposure_usd, "dots": [{"kind": k} for k in recent], "dots_total": total, "pulse": pulse,
         "last_seen": last_agent.ts.strftime("%H:%M:%S") if last_agent else None,
         "initials": initials(core.mandate.agent_id),
@@ -98,18 +99,20 @@ def day_strip(logs: list[list[Event]], count: int = 13, today: date | None = Non
     return out
 
 
-def _money(v: float) -> str:
-    return f"${v / 1000:g}k" if v >= 1000 else f"${v:g}"
+def _money(v: float, currency: str = "USD") -> str:
+    sign = SIGNS.get(currency, f"{currency} ")
+    return f"{sign}{v / 1000:g}k" if v >= 1000 else f"{sign}{v:g}"
 
 
 def _nice_top(v: float) -> float:
-    for step in (1000, 2000, 2500, 5000, 10000, 20000, 25000, 50000, 100000, 250000, 500000, 1000000):
+    for step in (10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000, 10000, 20000, 25000, 50000, 100000, 250000, 500000, 1000000):
         if v <= step * 1.0 and step >= v:
             return step
     return v
 
 
-def exposure_chart(events_by_agent: dict[str, list[Event]], caps: dict[str, float], day: str) -> dict | None:
+def exposure_chart(events_by_agent: dict[str, list[Event]], caps: dict[str, float], day: str,
+                   currency: str = "USD") -> dict | None:
     """Total position value across the chosen agents on one UTC day, stepped like the log, against their combined cap."""
     d0 = date.fromisoformat(day)
     start = datetime(d0.year, d0.month, d0.day, tzinfo=timezone.utc)
@@ -119,7 +122,7 @@ def exposure_chart(events_by_agent: dict[str, list[Event]], caps: dict[str, floa
         sliced[agent] = events[lo:hi]
     series: dict[str, list[tuple[datetime, float]]] = {}
     for agent, events in sliced.items():
-        pts = [(e.ts, abs(e.payload["position_btc"] * e.payload["price"])) for e in events
+        pts = [(e.ts, held_value(e.payload)) for e in events
                if e.type == "position_snapshot"]
         if pts:
             series[agent] = pts
@@ -156,11 +159,11 @@ def exposure_chart(events_by_agent: dict[str, list[Event]], caps: dict[str, floa
     return {
         "line": line, "area": f"{line} V{FLOOR} H{xs[0]} Z",
         "cap_y": y_of(cap), "floor_y": FLOOR, "left": LEFT, "right": RIGHT,
-        "y_labels": [{"y": y_of(v), "text": _money(v)} for v in (0, top / 2, top)],
+        "y_labels": [{"y": y_of(v), "text": _money(v, currency)} for v in (0, top / 2, top)],
         "x_labels": [{"x": round(LEFT + f * (RIGHT - LEFT), 1), "text": pad(f)} for f in (0, .25, .5, .75, 1)],
         "alert_marks": [x_of(e.ts) for e in every if e.type == "alert"],
         "order_marks": [x_of(e.ts) for e in every if e.type == "order_intent" and e.payload["forwarded"]],
-        "cap_label": _money(cap), "width": W, "height": H,
+        "cap_label": _money(cap, currency), "width": W, "height": H,
     }
 
 
@@ -169,16 +172,16 @@ def _ms(ts: datetime) -> int:
 
 
 def live_data(events_by_agent: dict[str, list[Event]], caps: dict[str, float], now: datetime,
-              window_s: int = 900) -> dict:
+              window_s: int = 900, currency: str = "USD") -> dict:
     """What the scrolling live chart draws: for each agent, exposure only where it changed, plus orders and alerts."""
     cut = now - timedelta(seconds=window_s)
     agents = []
     for index, (agent_id, events) in enumerate(events_by_agent.items()):
         lo, hi = _span(events, cut, now + timedelta(microseconds=1))
         inside_events = events[lo:hi]
-        inside = [(e.ts, abs(e.payload["position_btc"] * e.payload["price"]))
+        inside = [(e.ts, held_value(e.payload))
                   for e in inside_events if e.type == "position_snapshot"]
-        before = next(((e.ts, abs(e.payload["position_btc"] * e.payload["price"])) for e in reversed(events[:lo])
+        before = next(((e.ts, held_value(e.payload)) for e in reversed(events[:lo])
                        if e.type == "position_snapshot"), None)
         snaps = ([before] if before else []) + inside
         kept: list[list] = []
@@ -199,7 +202,7 @@ def live_data(events_by_agent: dict[str, list[Event]], caps: dict[str, float], n
                        if e.type == "order_intent" and e.payload["forwarded"]],
             "alerts": [_ms(e.ts) for e in inside_events if e.type == "alert"],
         })
-    return {"now_ms": _ms(now), "window_s": window_s, "agents": agents}
+    return {"now_ms": _ms(now), "window_s": window_s, "agents": agents, "sign": SIGNS.get(currency, f"{currency} ")}
 
 
 FEED_KINDS = {"Decision", "Order", "Venue", "Fault"}
@@ -213,7 +216,7 @@ def live_feed(events_by_agent: dict[str, list[Event]], limit: int = 14, scan: in
         d = Describer(events)
         for e in tail_of(events, scan, d):
             if e.type == "position_snapshot":
-                d.price = e.payload["price"]
+                d.see(e.payload)
                 continue
             if e.type == "decision" and e.payload.get("action") == "hold":
                 continue

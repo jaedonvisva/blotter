@@ -108,7 +108,7 @@ def tail_of(events: list[Event], tail: int | None, d: Describer) -> list[Event]:
     cut = len(events) - tail
     for i in range(cut - 1, -1, -1):
         if events[i].type == "position_snapshot":
-            d.price = events[i].payload["price"]
+            d.see(events[i].payload)
             break
     return events[cut:]
 
@@ -135,7 +135,7 @@ def trace(events: list[Event], max_age: float = 30, tail: int | None = None) -> 
 
     for e in events:
         if e.type == "position_snapshot":
-            d.price = e.payload["price"]
+            d.see(e.payload)
             continue
         row = _row(d, e, max_age)
         if row is None:

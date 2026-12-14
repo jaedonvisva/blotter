@@ -29,12 +29,12 @@ def test_the_reporting_tool_answers(tmp_path):
             async with ClientSession(read, write) as session:
                 await session.initialize()
                 tools = (await session.list_tools()).tools
-                result = await session.call_tool("report_position", {"position_btc": 0.5})
+                result = await session.call_tool("report_position", {"holdings": [{"coin": "BTC", "amount": 0.5}]})
                 return tools, result
 
     tools, result = asyncio.run(go())
     assert [t.name for t in tools] == ["report_position"]
-    assert "position_btc" in tools[0].model_dump(by_alias=True)["inputSchema"]["required"]
+    assert "holdings" in tools[0].model_dump(by_alias=True)["inputSchema"]["required"]
     assert "Recorded" in result.content[0].text
 
 

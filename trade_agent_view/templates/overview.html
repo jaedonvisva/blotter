@@ -3,7 +3,7 @@
 <div class="title"><h1>Overview</h1><p>What your agents hold, what they did, and what needs a look.</p></div>
 
 <section class="panel stats" data-region="hero">
-  <div><span>Position held</span><b data-num="t:pos">${{ "{:,.0f}".format(totals.position) }}</b><small>of ${{ "{:,.0f}".format(totals.cap) }} allowed</small></div>
+  <div><span>Position held</span><b data-num="t:pos">{{ money(totals.position, currency) }}</b><small>of {{ money(totals.cap, currency) }} allowed</small></div>
   <div {% if healthy < total %}class="bad"{% endif %}><span>Agents healthy</span><b data-num="t:ok">{{ healthy }}/{{ total }}</b><small>{{ quiet|length }} not reporting</small></div>
   <div><span>Orders sent</span><b data-num="t:orders">{{ totals.orders }}</b><small>across all agents</small></div>
   <div {% if totals.alerts %}class="bad"{% endif %}><span>Alerts</span><b data-num="t:alerts">{{ totals.alerts }}</b><small>{{ open_incidents }} agent{{ "s" if open_incidents != 1 }} with open incidents</small></div>
@@ -54,8 +54,8 @@
         <td><a href="/agents/{{ c.id }}"><b>{{ c.id }}</b></a></td>
         <td><span class="tag {{ c.state }}">{{ {"ok":"Healthy","alerting":"Alerting","waiting":"Waiting","silent":"Silent","down":"Down"}[c.state] }}</span>
           {% if c.fault %} <span class="tag high">Fault {{ c.fault }}</span>{% endif %}</td>
-        <td class="num" data-num="{{ c.id }}:pos">${{ "{:,.0f}".format(c.position_usd) }}</td>
-        <td><span class="meter {% if c.position_usd > c.exposure_cap * 0.8 %}hot{% endif %}"><i style="width:{{ [100, (c.position_usd / c.exposure_cap * 100) if c.exposure_cap else 0]|min|round(1) }}%"></i></span><span class="muted mono">${{ "{:,.0f}".format(c.exposure_cap) }} cap</span></td>
+        <td class="num" data-num="{{ c.id }}:pos">{{ money(c.position_usd, c.currency) }}</td>
+        <td><span class="meter {% if c.position_usd > c.exposure_cap * 0.8 %}hot{% endif %}"><i style="width:{{ [100, (c.position_usd / c.exposure_cap * 100) if c.exposure_cap else 0]|min|round(1) }}%"></i></span><span class="muted mono">{{ money(c.exposure_cap, c.currency) }} cap</span></td>
         <td class="num" data-num="{{ c.id }}:orders">{{ c.orders_sent }}</td>
         <td class="num {% if c.alerts %}bad{% endif %}" data-num="{{ c.id }}:alerts">{{ c.alerts }}</td>
         <td>{% if c.problem %}<span class="problem">{{ c.problem }}</span>{% elif c.last_seen %}<span class="mono muted">{{ c.last_seen }}</span>{% endif %}</td>

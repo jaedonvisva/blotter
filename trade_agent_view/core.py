@@ -118,13 +118,16 @@ class RecorderCore:
         events = self._cache or self.events()
         return events[0].event_id if events else None
 
+    group_by_cause = False  # scripted scenarios tell one story across several orders, so group those by time
+
     def incidents(self) -> list[Incident]:
         """Incidents are a pure function of the log, so they are rebuilt only when the log has grown."""
         events = self.events()
         last = events[-1].seq if events else 0
         with self._cache_lock:
             if self._incidents is None or self._incidents[0] != last:
-                self._incidents = (last, build_incidents(events, self.mandate, self.settings))
+                self._incidents = (last, build_incidents(events, self.mandate, self.settings,
+                                                         self.group_by_cause))
             return list(self._incidents[1])
 
     # -- writing ---------------------------------------------------------------
@@ -177,7 +180,7 @@ class RecorderCore:
                 self.unverified_since = e.ts
             if self.told_btc is None:  # where the account stood before the agent's first order
                 snap = self.engine.ledgers.snapshot
-                self.told_btc = snap.payload["position_btc"] if snap else 0.0
+                self.told_btc = snap.payload.get("position_btc", 0.0) if snap else 0.0
         elif e.type == "agent_told":
             self._learn(p)
 
@@ -285,6 +288,9 @@ class RecorderCore:
             self._write("system", "recorder_stalled", {"from": last.isoformat(), "to": now.isoformat(),
                                                        "seconds": (now - last).total_seconds()})
 
+    def _held(self, balances: dict):
+        return (float(balances.get("BTC", {}).get("total", 0)), float(balances.get("USD", {}).get("total", 0)))
+
     async def _fetch_market(self) -> tuple[datetime, float, list[dict]]:
         ticker = await self._read("kraken_ticker", {"pairs": ["BTCUSD"]})
         candles = (await self._read("kraken_ohlc", {"pair": "BTCUSD", "interval": 1}))["candles"]
@@ -304,8 +310,7 @@ class RecorderCore:
             history = await self._read("kraken_paper_history")
             balances = (await self._read("kraken_paper_balance"))["balances"]
             _, price, candles = market or self._market or await self._fetch_market()
-            position = float(balances.get("BTC", {}).get("total", 0))
-            cash = float(balances.get("USD", {}).get("total", 0))
+            position, cash = self._held(balances)
         except Exception as exc:  # anything that stops us seeing the venue is a gap, and gaps get recorded
             if not self.in_gap:
                 self.in_gap = True
@@ -317,15 +322,16 @@ class RecorderCore:
 
         for o in orders:
             if o["order_id"] not in self.known_orders and not self._recover(o["order_id"], o, "open"):
-                self._unknown(o["order_id"], o["side"], o["volume"])
+                self._unknown(o["order_id"], o)
         still_open = {o["order_id"] for o in orders}
         for t in history["trades"]:
             oid = t["order_id"]
             if t["id"] not in self.seen_trades:
                 if oid not in self.known_orders and not self._recover(oid, t, "filled"):
-                    self._unknown(oid, t["side"], t["volume"])
+                    self._unknown(oid, t)
                 self._write("venue", "fill", {"order_id": oid, "trade_id": t["id"], "side": t["side"],
-                                              "qty": t["volume"], "price": t["price"], "fee": t["fee"]},
+                                              "qty": t["volume"], "price": t["price"], "fee": t["fee"],
+                                              **{key: t[key] for key in ("coin", "quote") if key in t}},
                             client_order_id=self.known_orders.get(oid))
             coid = self.known_orders.get(oid)
             # Checked for old trades too: an order can fill between listing orders and listing trades.
@@ -335,23 +341,25 @@ class RecorderCore:
         for c in history["cancelled"]:
             if c["id"] not in self.closed_orders:
                 if c["id"] not in self.known_orders and not self._recover(c["id"], c, "open"):
-                    self._unknown(c["id"], c["side"], c["volume"])
+                    self._unknown(c["id"], c)
                 self._write("venue", "order_closed", {"order_id": c["id"], "status": "cancelled", "message": ""},
                             client_order_id=self.known_orders.get(c["id"]))
 
+        self._write("venue", "position_snapshot",
+                    self._snapshot(orders, position, cash, price, candles, fresh))
+        self.last_poll = self.clock()
+        return True
+
+    def _snapshot(self, orders, position, cash, price, candles, fresh) -> dict:
         open_orders = [{"order_id": o["order_id"], "side": o["side"], "size_btc": o["volume"],
                         "price": o["price"]} for o in orders]
         buying = sum(o["size_btc"] for o in open_orders if o["side"] == "buy")
         override = self.faults.momentum_override()
-        self._write("venue", "position_snapshot", {
-            "position_btc": position, "price": price,
-            "cash_usd": cash,
-            "exposure_usd": (position + buying) * price, "open_orders": open_orders,
-            "momentum_5m": override if override is not None
-            else momentum_from(candles, price, self.clock()) if fresh else None,
-            "momentum_overridden": override is not None})
-        self.last_poll = self.clock()
-        return True
+        return {"position_btc": position, "price": price, "cash_usd": cash,
+                "exposure_usd": (position + buying) * price, "open_orders": open_orders,
+                "momentum_5m": override if override is not None
+                else momentum_from(candles, price, self.clock()) if fresh else None,
+                "momentum_overridden": override is not None}
 
     def _recover(self, order_id: str, seen: dict, status: str) -> bool:
         """An order that turns up matching one we sent but never heard back about is ours, not a stranger's."""
@@ -360,16 +368,17 @@ class RecorderCore:
                 continue
             # An order sized in money has no exact BTC size to compare.
             sized = sent.payload.get("by_value") or abs(sent.payload["volume"] - seen["volume"]) < 1e-8
-            if sent.payload["side"] == seen["side"] and sized:
+            if sent.payload["side"] == seen["side"] and sent.payload.get("coin") == seen.get("coin") and sized:
                 self._write("venue", "order_ack",
                             {"order_id": order_id, "side": seen["side"], "volume": seen["volume"],
-                             "price": seen.get("price", 0), "status": status, "recovered": True},
+                             "price": seen.get("price", 0), "status": status, "recovered": True,
+                             **({"coin": seen["coin"]} if "coin" in seen else {})},
                             sent.decision_id, coid)
                 return True
         return False
 
-    def _unknown(self, order_id, side, volume):
-        self._write("venue", "unknown_order", {"order_id": order_id, "side": side, "size_btc": volume})
+    def _unknown(self, order_id: str, seen: dict):
+        self._write("venue", "unknown_order", {"order_id": order_id, "side": seen["side"], "size_btc": seen["volume"]})
 
     # -- the proxy -------------------------------------------------------------
 

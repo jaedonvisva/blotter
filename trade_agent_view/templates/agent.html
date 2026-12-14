@@ -10,7 +10,7 @@
     <div class="tabs end"><a class="here" href="/agents/{{ card.id }}">Overview</a><a href="/agents/{{ card.id }}/raw">Raw log</a></div>
   </div>
   <div class="panel stats">
-    <div><span>Position</span><b>${{ "{:,.0f}".format(card.position_usd) }}</b><small>of ${{ "{:,.0f}".format(card.exposure_cap) }} allowed</small></div>
+    <div><span>Position</span><b>{{ money(card.position_usd, card.currency) }}</b><small>of {{ money(card.exposure_cap, card.currency) }} allowed</small></div>
     <div><span>Orders sent</span><b>{{ card.orders_sent }}</b><small>through the recorder</small></div>
     <div {% if card.alerts %}class="bad"{% endif %}><span>Alerts</span><b>{{ card.alerts }}</b><small>in {{ card.incidents }} incident{{ "s" if card.incidents != 1 }}</small></div>
     <div><span>Last word from the agent</span><b>{{ card.last_seen or "–" }}</b><small>UTC</small></div>
@@ -48,8 +48,8 @@
       <div class="head"><h2>Mandate</h2></div>
       <div class="list pairs">
         <div><span class="muted">Instruments</span><span>{{ mandate.instruments }}</span></div>
-        <div><span class="muted">Exposure cap</span><span class="mono">${{ "{:,.0f}".format(mandate.exposure) }}</span></div>
-        <div><span class="muted">Largest order</span><span class="mono">${{ "{:,.0f}".format(mandate.order) }}</span></div>
+        <div><span class="muted">Exposure cap</span><span class="mono">{{ money(mandate.exposure, card.currency) }}</span></div>
+        <div><span class="muted">Largest order</span><span class="mono">{{ money(mandate.order, card.currency) }}</span></div>
         <div><span class="muted">Data may be</span><span class="mono">{{ mandate.age|round|int }}s old</span></div>
         {% for x in mandate.exits %}<div><span class="muted">Exit rule</span><span class="mono">{{ x }}</span></div>{% endfor %}
       </div>

@@ -10,12 +10,15 @@ from mcp.server.stdio import stdio_server
 NUMBER = {"type": "number", "minimum": 0}
 TOOL = types.Tool.model_validate({
     "name": "report_position",
-    "description": "Report what you believe the Kraken account holds right now, in BTC. Call it before you finish "
-                   "any run in which you placed or cancelled an order.",
-    "inputSchema": {"type": "object", "required": ["position_btc"], "properties": {
-        "position_btc": {**NUMBER, "description": "Total BTC in the account"},
-        "open_buy_btc": {**NUMBER, "description": "BTC still waiting in unfilled buy orders (0 if none)"},
-        "open_sell_btc": {**NUMBER, "description": "BTC still waiting in unfilled sell orders (0 if none)"}}}})
+    "description": "Report what you believe the Kraken account holds right now, for every coin. Call it before you "
+                   "finish any run in which you placed or cancelled an order. Leave cash out. If you believe you hold "
+                   "no coins and have nothing waiting, send an empty list.",
+    "inputSchema": {"type": "object", "required": ["holdings"], "properties": {"holdings": {
+        "type": "array", "items": {"type": "object", "required": ["coin", "amount"], "properties": {
+            "coin": {"type": "string", "description": "The coin, such as BTC or ETH"},
+            "amount": {**NUMBER, "description": "How much of it is in the account"},
+            "open_buy": {**NUMBER, "description": "How much is still waiting in unfilled buy orders"},
+            "open_sell": {**NUMBER, "description": "How much is still waiting in unfilled sell orders"}}}}}}})
 
 
 async def list_tools(ctx, params):

@@ -33,7 +33,7 @@ def summarize(events: list[Event]) -> dict:
         origin = by_id.get(a.payload.get("divergence_event_id"))
         alerts.append({"detector": a.payload["detector"], "reason": a.payload["reason"],
                        "seconds_after_divergence": round((a.ts - origin.ts).total_seconds(), 1) if origin else None})
-    prices = [s.payload["price"] for s in snaps]
+    prices = [s.payload["price"] for s in snaps if "price" in s.payload]
     return {
         "chain_events": len(events),
         "span_s": round((events[-1].ts - events[0].ts).total_seconds(), 1) if events else 0,

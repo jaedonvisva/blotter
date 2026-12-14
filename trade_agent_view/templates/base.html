@@ -305,8 +305,8 @@
   const COLORS = ["#f4f1ec", "#9db4c4", "#c9a98a", "#b7a9c9", "#93b8a8", "#d9c9a3", "#c59a9a", "#8f887e"];
   let LIVE = JSON.parse($("#live-data").textContent), skew = LIVE.now_ms - Date.now();
   let win = +localStorage.getItem("tav-window") || 120;
-  const money = v => v >= 1000 ? "$" + (+(v / 1000).toFixed(1)) + "k" : "$" + Math.round(v);
-  const niceTop = v => [1000, 2000, 2500, 5000, 10000, 20000, 25000, 50000, 100000, 250000, 500000].find(s => s >= v) || v;
+  const money = v => LIVE.sign + (v >= 1000 ? (+(v / 1000).toFixed(1)) + "k" : +v.toFixed(v < 100 ? 2 : 0));
+  const niceTop = v => [10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000, 10000, 20000, 25000, 50000, 100000, 250000, 500000].find(s => s >= v) || v;
 
   function feed(d) { LIVE = d; skew = d.now_ms - Date.now(); keys(); }
   function keys() {

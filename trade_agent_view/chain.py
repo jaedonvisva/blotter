@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from .events import Event
 from .incidents import Incident
-from .present import Describer, usd
+from .present import Describer
 
 STAGE = {
     "stale_input": "Stale data", "agent_quiet": "Agent went quiet", "exit_missed": "Missed exit",
@@ -19,18 +19,18 @@ STAGE = {
 def _partial_fills(incident: Incident, events: list[Event]) -> list[tuple[Event, str]]:
     d = Describer(events)
     window = {e.event_id for e in incident.events}
-    found, price = [], d.price
+    found = []
     for e in events:
         if e.type == "position_snapshot":
-            price = e.payload["price"]
+            d.see(e.payload)
         if e.event_id not in window or e.type != "order_ack" or e.payload["status"] != "filled":
             continue
         asked = d.intents.get(e.client_order_id)
         if not asked:
             continue
-        share = e.payload["volume"] / float(asked.payload["args"]["volume"])
+        share = e.payload["volume"] / float(asked.payload.get("volume") or asked.payload["args"].get("volume") or e.payload["volume"] or 1)
         if share < 0.995:
-            found.append((e, f"{d.label(e.client_order_id)} {share:.0%} filled ({usd(e.payload['volume'] * price)}); "
+            found.append((e, f"{d.label(e.client_order_id)} {share:.0%} filled ({d.worth(e.payload['volume'], e.payload.get('coin'))}); "
                              "the rest was left open on the exchange"))
     return found
 

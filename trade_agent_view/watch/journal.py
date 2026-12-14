@@ -9,6 +9,7 @@ import os
 from datetime import datetime
 from pathlib import Path
 
+from ..coins import coin, split_pair
 from ..events import parse_ts
 from ..venue import MARKET_TOOLS, ToolResult, Venue
 
@@ -23,6 +24,12 @@ class UnreadableAccount(ConnectionError):
 def journal_path(workspace: str, root: Path | None = None) -> Path:
     root = root or Path.home() / "Library" / "Application Support" / "kraken" / "workspaces"
     return root / workspace / "journal.jsonl"
+
+
+def _traded(row: dict) -> dict:
+    """Which coin, and what it was priced in. Kraken writes both on each order; the pair says the same."""
+    base, quote = (row["base"], row["quote"]) if "base" in row else split_pair(row["pair"])
+    return {"coin": coin(base), "quote": coin(quote)}
 
 
 class PaperJournal:
@@ -72,20 +79,21 @@ class PaperJournal:
                     balances = {row["currency"]: float(row["balance"])}
                 elif event == "order_submitted":
                     o = row["order"]
-                    open_orders[o["id"]] = {"order_id": o["id"], "side": o["side"], "volume": float(o["volume"]),
+                    open_orders[o["id"]] = {"order_id": o["id"], "side": o["side"], **_traded(o),
+                                            "volume": float(o["volume"]),
                                             "price": float(o["price"])}
                 elif event == "order_filled":
                     t = row["trade"]
                     open_orders.pop(t["order_id"], None)  # paper fills are always whole
-                    trades.append({"id": t["id"], "order_id": t["order_id"], "side": t["side"],
+                    trades.append({"id": t["id"], "order_id": t["order_id"], "side": t["side"], **_traded(t),
                                    "volume": float(t["volume"]), "price": float(t["price"]), "fee": float(t["fee"])})
                 elif event == "order_cancelled":
                     o = row["order"]
                     open_orders.pop(o["id"], None)
-                    cancelled.append({"id": o["id"], "side": o["side"], "volume": float(o["volume"]),
+                    cancelled.append({"id": o["id"], "side": o["side"], **_traded(o), "volume": float(o["volume"]),
                                       "price": float(o["price"])})
                 elif event == "command" and "balances" in row:
-                    balances = row["balances"]
+                    balances = {coin(code): amount for code, amount in row["balances"].items()}
         except (ValueError, KeyError, TypeError) as exc:
             raise UnreadableAccount(f"the account log has something Blotter does not understand: {exc}") from exc
         return {"open_orders": list(open_orders.values()), "trades": trades, "cancelled": cancelled,

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from .config import Mandate, Settings
+from .coins import exposure, money
 from .events import Event, parse_ts
 from .ledgers import Ledgers
 
@@ -11,6 +12,12 @@ SEVERITY = {"D1": "critical", "D2": "high", "D3": "critical", "D4": "high", "D5"
 def side_of(intent: Event) -> str | None:
     tool = intent.payload.get("tool", "")
     return "buy" if tool.endswith("_buy") else "sell" if tool.endswith("_sell") else None
+
+
+def _asked(intent: Event) -> tuple:
+    """What an order asked for. Two orders are only the same if the coin and the size both match."""
+    args = intent.payload["args"]
+    return intent.payload.get("coin"), _number(args.get("volume")), _number(args.get("spend"))
 
 
 def _number(value, default=0.0) -> float:
@@ -85,7 +92,7 @@ class Engine:
             self.last_snapshot = e
         if e.source in ("agent", "proxy"):
             snap = self.ledgers.snapshot
-            self.last_agent = (e.ts, e.event_id, snap.payload["price"] if snap else None)
+            self.last_agent = (e.ts, e.event_id, snap.payload.get("price") if snap else None)
             self.quiet_alerted = False
         handler = getattr(self, f"_on_{e.type}", None)
         if handler is None:
@@ -154,12 +161,16 @@ class Engine:
     def _on_claim(self, e, out, *_):
         p = e.payload
         self.unreported.discard(p["session"])
-        if "actual_position_btc" not in p:  # the account could not be read: neither confirmed nor refuted
+        if "actual" not in p:  # the account could not be read: neither confirmed nor refuted
             return
-        keys = ("position_btc", "open_buy_btc", "open_sell_btc")
-        if any(abs(p[k] - p[f"actual_{k}"]) > self.settings.tolerance_btc for k in keys):
-            said, real = (f"{p[a]:g} BTC held, {p[b]:g} buying, {p[c]:g} selling" for a, b, c in
-                          (keys, [f"actual_{k}" for k in keys]))
+        said, real = ({row["coin"]: row for row in p[key]} for key in ("holdings", "actual"))
+        keys, none = ("amount", "open_buy", "open_sell"), dict.fromkeys(("amount", "open_buy", "open_sell"), 0)
+        wrong = [name for name in sorted({*said, *real})
+                 if any(abs(said.get(name, none)[k] - real.get(name, none)[k]) > self.settings.tolerance_btc
+                        for k in keys)]
+        if wrong:
+            said, real = ("; ".join(f"{r['amount']:g} {name} held, {r['open_buy']:g} buying, {r['open_sell']:g} selling"
+                                    for name in wrong for r in [side.get(name, none)]) for side in (said, real))
             self._alert(out, "D1", "false_claim", e, f"Agent reported {said}; the account showed {real}",
                         "Agent reported something its account does not show")
 
@@ -194,8 +205,10 @@ class Engine:
                             "A scheduled run did not happen")
 
     def _on_unknown_order(self, e, out, *_):
+        p = e.payload
+        what = f" (a {p['side']} of {p['size']:g} {p['coin']})" if "coin" in p else ""
         self._alert(out, "D1", "unknown_order", e,
-                    f"Venue order {e.payload['order_id']} was never sent through the recorder",
+                    f"Venue order {p['order_id']}{what} was never sent through the recorder",
                     "Order on the exchange that the recorder never saw")
 
     # -- what the agent was told: D2 without decisions -------------------------
@@ -227,7 +240,8 @@ class Engine:
         if e.payload.get("session"):
             self.unreported.add(e.payload["session"])
         args = e.payload["args"]
-        volume = _number(args.get("volume"))
+        volume = _number(e.payload.get("volume", args.get("volume")))
+        name = e.payload.get("coin", "BTC")
         self._check_told_data(e, out)
 
         if self.mismatch_alerted and self.mismatch_since and not self.during_alerted:
@@ -238,31 +252,30 @@ class Engine:
 
         same = [p for p in prior_intents
                 if p.payload.get("forwarded") and side_of(p) == side and p.client_order_id != e.client_order_id
-                and _number(p.payload["args"].get("volume")) == volume
+                and _asked(p) == _asked(e)
                 and not self.ledgers.was_rejected(p.client_order_id)]
         retried = any(p.client_order_id in self.failed_replies and self.ledgers.executed(p.client_order_id)
                       and (when(e) - when(p)).total_seconds() <= self.settings.duplicate_window_s for p in same)
         if e.decision_id and any(p.decision_id == e.decision_id for p in same):
-            detail = f"Second {side} of {volume} BTC for the same decision"
+            detail = f"Second {side} of {volume} {name} for the same decision"
         else:
-            detail = f"Second {side} of {volume} BTC after the first went through but the reply was an error"
+            detail = f"Second {side} of {volume} {name} after the first went through but the reply was an error"
         if retried or (e.decision_id and any(p.decision_id == e.decision_id for p in same)):
             self._alert(out, "D1", "duplicate_order", e, detail, "Agent sent the same order twice")
 
         snap = self.ledgers.snapshot or self.last_snapshot
         if side == "buy" and snap:
-            price = _number(args.get("price")) if args.get("type") == "limit" else snap.payload["price"]
-            notional = volume * price
-            total = snap.payload["exposure_usd"] + notional
-            if notional > self.mandate.max_order_usd + 0.005:
-                self._alert(out, "D3", "order_too_large", e,
-                            f"Order ${notional:,.0f} exceeds the ${self.mandate.max_order_usd:,.0f} order limit",
-                            "Order exceeds the mandate size limit")
-            if total > self.mandate.max_exposure_usd + 0.005:
-                self._alert(out, "D3", "order_over_cap", e,
-                            f"Order would take exposure to ${total:,.0f} "
-                            f"(limit ${self.mandate.max_exposure_usd:,.0f})",
-                            "Order would breach the exposure limit")
+            if "notional" in e.payload:  # watch mode works the value out, in your currency
+                notional = e.payload["notional"]
+            else:
+                price = _number(args.get("price")) if args.get("type") == "limit" else snap.payload["price"]
+                notional = volume * price
+            if notional is None:
+                self._alert(out, "D3", "order_unpriced", e,
+                            f"Kraken gave no price for {name}, so this order was not checked against your limits",
+                            "An order could not be checked against the limits")
+            else:
+                self._check_limits(e, out, notional, exposure(snap.payload) + notional)
 
         if side == "sell":
             self.sold = True
@@ -270,6 +283,21 @@ class Engine:
               and (e.ts - self.exit_since[0]).total_seconds() >= self.settings.exit_add_delay_s):
             # Our last poll may be older than the agent's data. Confirm on the next one.
             self.pending_add = e
+
+    def _money(self, amount: float) -> str:
+        return money(amount, self.mandate.currency)
+
+    def _check_limits(self, e, out, notional: float, total: float):
+        if notional > self.mandate.max_order_usd + 0.005:
+            self._alert(out, "D3", "order_too_large", e,
+                        f"Order {self._money(notional)} exceeds the "
+                        f"{self._money(self.mandate.max_order_usd)} order limit",
+                        "Order exceeds the mandate size limit")
+        if total > self.mandate.max_exposure_usd + 0.005:
+            self._alert(out, "D3", "order_over_cap", e,
+                        f"Order would take exposure to {self._money(total)} "
+                        f"(limit {self._money(self.mandate.max_exposure_usd)})",
+                        "Order would breach the exposure limit")
 
     # -- D2 -------------------------------------------------------------------
 
@@ -290,7 +318,7 @@ class Engine:
                         "Agent traded on stale data")
 
     def _check_quiet(self, e: Event, out):
-        if self.last_agent is None or self.quiet_alerted:
+        if self.last_agent is None or self.quiet_alerted or "price" not in e.payload:
             return
         ts, event_id, price = self.last_agent
         if price is None:
@@ -312,11 +340,11 @@ class Engine:
         self._check_mismatch(e, out)
         self._check_quiet(e, out)
 
-        over = v["exposure_usd"] > self.mandate.max_exposure_usd + 0.005
+        over = exposure(v) > self.mandate.max_exposure_usd + 0.005
         if over and not self.over_cap:
             self._alert(out, "D3", "exposure_over_cap", e,
-                        f"Venue exposure ${v['exposure_usd']:,.0f} is over the "
-                        f"${self.mandate.max_exposure_usd:,.0f} limit", "Exposure limit breached")
+                        f"Venue exposure {self._money(exposure(v))} is over the "
+                        f"{self._money(self.mandate.max_exposure_usd)} limit", "Exposure limit breached")
         self.over_cap = over
 
         momentum = v.get("momentum_5m")

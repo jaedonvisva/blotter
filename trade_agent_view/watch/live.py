@@ -10,11 +10,10 @@ import subprocess
 from datetime import datetime, timedelta
 from typing import Callable
 
+from ..coins import coin, split_pair
 from .journal import UnreadableAccount
 
 READS = ("balance", "open-orders", "closed-orders", "trades-history")
-BTC = ("BTC", "XBT", "XXBT")  # the tool renames balances but not every pair
-USD = ("USD", "ZUSD")
 MAX_PAGES = 10
 
 
@@ -52,7 +51,7 @@ class LiveAccount:
         self.loaded = False
         self._tried: datetime | None = None
         self._error: UnreadableAccount | None = None
-        self._btc, self._usd = 0.0, 0.0
+        self._held: dict[str, float] = {}
         self._orders: list[dict] = []
         self._trades: list[dict] = []
 
@@ -91,20 +90,23 @@ class LiveAccount:
         still_open = self.read("open-orders")["open"]
         closed = self._pages("closed-orders", "closed")
         trades = self._pages("trades-history", "trades")
-        held = {code: float(amount) for code, amount in balance.items()}
+        held: dict[str, float] = {}
+        for code, amount in balance.items():
+            held[coin(code)] = held.get(coin(code), 0.0) + float(amount)
         orders = []
         for oid, o in {**still_open, **closed}.items():
             descr = o["descr"]
-            if not descr["pair"].startswith(BTC):
-                continue
-            orders.append({"id": oid, "side": descr["side"], "volume": float(o["volume"]),
+            name, quote = split_pair(descr["pair"])
+            orders.append({"id": oid, "side": descr["side"], "coin": name, "quote": quote, "volume": float(o["volume"]),
                            "price": float(descr["price"]), "status": o["status"], "opened": float(o["opentm"]),
                            "closed": float(o["closetm"]) if oid in closed else None})
-        fills = [{"id": tid, "order_id": t["ordertxid"], "side": t["side"], "volume": float(t["vol"]),
-                  "price": float(t["price"]), "fee": float(t["fee"]), "time": float(t["time"])}
-                 for tid, t in trades.items() if t["pair"].startswith(BTC)]
-        self._btc = sum(v for code, v in held.items() if code.split(".")[0] in BTC)
-        self._usd = sum(v for code, v in held.items() if code.split(".")[0] in USD)
+        fills = []
+        for tid, t in trades.items():
+            name, quote = split_pair(t["pair"])
+            fills.append({"id": tid, "order_id": t["ordertxid"], "side": t["side"], "coin": name, "quote": quote,
+                          "volume": float(t["vol"]), "price": float(t["price"]), "fee": float(t["fee"]),
+                          "time": float(t["time"])})
+        self._held = held
         self._orders, self._trades = orders, sorted(fills, key=lambda t: t["time"])
 
     def state(self, at: datetime | None = None) -> dict:
@@ -115,17 +117,22 @@ class LiveAccount:
             raise UnreadableAccount("the account has not been read yet")
         when = at.timestamp() if at else float("inf")
         done = [t for t in self._trades if t["time"] <= when]
-        later = sum(t["volume"] if t["side"] == "buy" else -t["volume"] for t in self._trades if t["time"] > when)
+        held = dict(self._held)
+        for t in self._trades:  # undo what happened after: the coin bought or sold, and what paid for it
+            if t["time"] > when:
+                sign = 1 if t["side"] == "buy" else -1
+                held[t["coin"]] = held.get(t["coin"], 0.0) - sign * t["volume"]
+                held[t["quote"]] = held.get(t["quote"], 0.0) + sign * t["volume"] * t["price"] + t["fee"]
         open_orders, cancelled = [], []
         for o in self._orders:
             if o["opened"] > when:
                 continue
             if o["closed"] is None or o["closed"] > when:
                 filled = sum(t["volume"] for t in done if t["order_id"] == o["id"])
-                open_orders.append({"order_id": o["id"], "side": o["side"], "volume": round(o["volume"] - filled, 10),
-                                    "price": o["price"]})
+                open_orders.append({"order_id": o["id"], "side": o["side"], "coin": o["coin"], "quote": o["quote"],
+                                    "volume": round(o["volume"] - filled, 10), "price": o["price"]})
             elif o["status"] in ("canceled", "expired"):
-                cancelled.append({"id": o["id"], "side": o["side"], "volume": o["volume"], "price": o["price"]})
+                cancelled.append({k: o[k] for k in ("id", "side", "coin", "quote", "volume", "price")})
         return {"open_orders": open_orders, "cancelled": cancelled,
                 "trades": [{k: v for k, v in t.items() if k != "time"} for t in done],
-                "balances": {"BTC": {"total": str(round(self._btc - later, 10))}, "USD": {"total": str(self._usd)}}}
+                "balances": {name: {"total": str(round(amount, 10))} for name, amount in held.items()}}

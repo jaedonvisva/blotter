@@ -1,6 +1,7 @@
 """Turn events into the plain-language rows shown on the incident page."""
 from __future__ import annotations
 
+from .coins import SIGNS, held_value, money
 from .events import Event, parse_ts
 from .incidents import Incident
 from .ledgers import Ledgers
@@ -13,13 +14,12 @@ KIND = {"decision": "Decision", "belief": "Agent belief", "order_intent": "Inten
         "recorder_stalled": "Recorder"}
 
 
-def usd(amount: float) -> str:
-    return f"${amount:,.0f}"
-
-
 class Describer:
     def __init__(self, events: list[Event]):
-        self.price = next((e.payload["price"] for e in events if e.type == "position_snapshot"), 0.0)
+        self.price, self.prices, self.currency = 0.0, {}, "USD"  # one price for Bitcoin only, one per coin in watch mode
+        first = next((e for e in events if e.type == "position_snapshot"), None)
+        if first:
+            self.see(first.payload)
         self.labels: dict[str, str] = {}
         self.intents: dict[str, Event] = {}
         for e in events:
@@ -27,13 +27,39 @@ class Describer:
                 self.labels.setdefault(e.client_order_id, f"A{len(self.labels) + 1}")
                 self.intents[e.client_order_id] = e
 
+    def see(self, snapshot: dict):
+        """Take the prices from a reading of the account: later amounts are shown at them."""
+        if "holdings" in snapshot:
+            self.prices.update(snapshot["prices"])
+            self.currency = snapshot["currency"]
+        else:
+            self.price = snapshot["price"]
+
+    def money(self, amount: float) -> str:
+        return money(amount, self.currency)
+
+    def worth(self, size: float, coin: str | None = None) -> str:
+        if coin is None:
+            return self.money(size * self.price)
+        price = self.prices.get(coin)
+        return f"{size:g} {coin}" if price is None else f"{self.money(size * price)} of {coin}"
+
+    def position(self, snapshot: dict) -> str:
+        """What is held: its value, and in watch mode which coins."""
+        if "holdings" not in snapshot:
+            return self.money(snapshot["position_btc"] * self.price)
+        coins = ", ".join(f"{amount:g} {name}" for name, amount in sorted(snapshot["holdings"].items()))
+        unpriced = f", no price for {', '.join(snapshot['unpriced'])}" if snapshot["unpriced"] else ""
+        return f"{self.money(held_value(snapshot))}{f' ({coins}{unpriced})' if coins else ''}"
+
     def label(self, coid: str | None) -> str:
         return self.labels.get(coid, "order")
 
     def open_orders(self, orders: list[dict]) -> str:
         if not orders:
             return "no open orders"
-        return ", ".join(f"open {o['side']} {usd(o['size_btc'] * self.price)}" for o in orders)
+        return ", ".join(f"open {o['side']} {self.worth(o.get('size', o.get('size_btc')), o.get('coin'))}"
+                         for o in orders)
 
     def kind(self, e: Event) -> str:
         return f"Alert ({e.payload['detector']})" if e.type == "alert" else KIND.get(e.type, e.type)
@@ -41,17 +67,18 @@ class Describer:
     def text(self, e: Event) -> str:
         p, name = e.payload, self.label(e.client_order_id)
         if e.type == "position_snapshot":
-            self.price = p["price"]
-            return f"Position {usd(p['position_btc'] * self.price)}, {self.open_orders(p['open_orders'])}"
+            self.see(p)
+            return f"Position {self.position(p)}, {self.open_orders(p['open_orders'])}"
         if e.type == "alert":
             return p["detail"]
         if e.type == "decision":
             size = p.get("size_btc") or 0
-            amount = f" {usd(size * self.price)} BTC" if size else ""
+            coin = p.get("coin")
+            amount = (f" {self.worth(size, coin)}" if coin else f" {self.money(size * self.price)} BTC") if size else ""
             return f"{str(p['action']).capitalize()}{amount}: {p.get('why', '')}"
         if e.type == "belief":
             told = "Told (from the replies it got): " if p.get("inferred") else ""
-            return f"{told}{'p' if told else 'P'}osition {usd(p['position_btc'] * self.price)}, " \
+            return f"{told}{'p' if told else 'P'}osition {self.money(p['position_btc'] * self.price)}, " \
                    f"{self.open_orders(p['open_orders'])}"
         if e.type == "agent_told":
             what = p["tool"].replace("kraken_", "")
@@ -59,32 +86,48 @@ class Describer:
             if p["is_error"]:
                 return f"Told the agent: {what} failed: {p.get('error', '')}"
             if order:
-                return f"Told the agent: {what} {order['status']} {usd(order['volume'] * order['price'])} ({name})"
+                return f"Told the agent: {what} {order['status']} {self.money(order['volume'] * order['price'])} ({name})"
             return f"Told the agent: {what} answered"
         if e.type == "order_intent":
             args = p["args"]
-            if "volume" not in args:
+            if not (p.get("side") or "volume" in args):
                 return f"{p['tool'].replace('kraken_paper_', '').replace('_', ' ').capitalize()} ({name})"
             side = p["tool"].rsplit("_", 1)[1]
-            amount = float(args["volume"]) * float(args.get("price") or self.price)
+            if "coin" in p:
+                amount = f"{self.money(p['notional'])} of {p['coin']}" if p["notional"] is not None \
+                    else f"{p['volume']:g} {p['coin']}"
+            else:
+                amount = self.money(float(args["volume"]) * float(args.get("price") or self.price))
             blocked = "" if p["forwarded"] else " (blocked, never reached the exchange)"
-            return f"{args.get('type', 'market').capitalize()} {side} {usd(amount)} ({name}){blocked}"
+            return f"{args.get('type', 'market').capitalize()} {side} {amount} ({name}){blocked}"
         if e.type == "order_ack":
-            amount = usd(p["volume"] * self.price)
+            amount = self.worth(p["volume"], p.get("coin"))
             asked = self.intents.get(e.client_order_id)
-            share = p["volume"] / float(asked.payload["args"]["volume"]) if asked else 1
+            wanted = float(asked.payload.get("volume") or asked.payload["args"].get("volume") or 0) if asked else 0
+            share = p["volume"] / wanted if wanted else 1
             if p["status"] == "filled":
                 part = f"{share:.0%} filled" if share < 0.995 else "filled"
                 return f"{name} {part} ({amount})"
-            return f"{name}: {amount} still open at limit {usd(p['price'])}"
+            limit = money(p["price"], p.get("quote", self.currency))
+            return f"{name}: {amount} still open at limit {limit}"
         if e.type == "fill":
-            return f"{name} fill: {usd(p['qty'] * p['price'])} at {usd(p['price'])}"
+            if "coin" not in p:
+                return f"{name} fill: {self.money(p['qty'] * p['price'])} at {self.money(p['price'])}"
+            at = money(p["price"], p["quote"]) if p["quote"] in SIGNS else f"{p['price']:g} {p['quote']}"
+            return f"{name} fill: {p['qty']:g} {p['coin']} at {at}"
         if e.type == "order_closed":
             reason = f": {p['message']}" if p.get("message") else ""
             return f"{name} {p['status']}{reason}"
         if e.type == "unknown_order":
-            return f"Order {p['order_id']} appeared that the recorder never saw"
+            what = f"A {p['side']} of {p['size']:g} {p['coin']}" if "coin" in p else f"Order {p['order_id']}"
+            tail = f" (order {p['order_id']})" if "coin" in p else ""
+            return f"{what} appeared that the recorder never saw{tail}"
         if e.type == "claim":
+            if "holdings" in p:
+                rows = [f"{r['amount']:g} {r['coin']}"
+                        + (f", {r['open_buy']:g} buying" if r["open_buy"] else "")
+                        + (f", {r['open_sell']:g} selling" if r["open_sell"] else "") for r in p["holdings"]]
+                return f"Says it holds {'; '.join(rows) or 'nothing'}"
             return (f"Says it holds {p['position_btc']:g} BTC, {p.get('open_buy_btc', 0):g} buying, "
                     f"{p.get('open_sell_btc', 0):g} selling")
         if e.type == "agent_message":
@@ -104,7 +147,7 @@ def timeline_rows(incident: Incident) -> list[dict]:
     rows = []
     for e in incident.events:
         if e.type == "position_snapshot":
-            describer.price = e.payload["price"]
+            describer.see(e.payload)
         if e.event_id not in wanted:
             continue
         # An immediate fill is already said by its acknowledgement.
@@ -125,7 +168,7 @@ def ledger_columns(incident: Incident, all_events: list[Event]) -> list[dict]:
     describer = Describer(incident.events)
     in_window = {e.event_id for e in incident.events}
     if state.snapshot:
-        describer.price = state.snapshot.payload["price"]
+        describer.see(state.snapshot.payload)
 
     decision = [describer.text(e) for e in list(state.decisions.values())[-3:] if e.event_id in in_window]
     if state.belief:
@@ -135,7 +178,7 @@ def ledger_columns(incident: Incident, all_events: list[Event]) -> list[dict]:
     for order in state.venue_orders.values():
         coid = order.get("client_order_id")
         if coid in describer.labels:
-            size = usd(order["volume"] * describer.price) if "volume" in order else ""
+            size = describer.worth(order["volume"], order.get("coin")) if "volume" in order else ""
             venue.append(f"{describer.label(coid)} {order.get('status', '')} {size}".strip())
     if state.snapshot:
         venue.append("Holds: " + describer.text(state.snapshot))

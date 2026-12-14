@@ -40,6 +40,7 @@ class Mandate:
     exit_rules: list[ExitRule] = field(default_factory=lambda: [ExitRule()])
     run_every_minutes: float | None = None  # a scheduled agent: warn when a run does not start
     finish_within_minutes: float | None = None  # and when one starts and does not end
+    currency: str = "USD"  # what the two limits are in. Only watch mode can use anything but USD
 
     def to_json(self) -> dict:
         return asdict(self)
@@ -67,6 +68,9 @@ class Settings:
     port: int = 8787
     notify_command: list | bool | None = None  # None: macOS notification; a command: run it; false: only print
     kraken_data_dir: str | None = None  # where kraken-cli keeps paper accounts, if not the macOS default
+    price_read_s: float = 15  # how often each coin's price is asked for
+    ignore_below: float = 1  # a coin worth less than this may be left out of the agent's report
+    cash_assets: list = field(default_factory=lambda: ["USD", "CAD", "EUR", "GBP", "JPY", "CHF", "AUD"])
 
 
 def load_settings(path: str | Path) -> Settings:
@@ -85,8 +89,9 @@ def load_mandate(path: str | Path) -> Mandate:
     return Mandate(
         agent_id=raw["agent_id"],
         instruments=raw.get("instruments", d.instruments),
-        max_exposure_usd=float(limits.get("max_exposure_usd", d.max_exposure_usd)),
-        max_order_usd=float(limits.get("max_order_usd", d.max_order_usd)),
+        max_exposure_usd=float(limits.get("max_exposure", limits.get("max_exposure_usd", d.max_exposure_usd))),
+        max_order_usd=float(limits.get("max_order", limits.get("max_order_usd", d.max_order_usd))),
+        currency=str(limits.get("currency", d.currency)).upper(),
         max_input_age_seconds=float(data.get("max_input_age_seconds", d.max_input_age_seconds)),
         exit_rules=[ExitRule(**r) for r in raw.get("exit_rules", [])],
         run_every_minutes=(raw.get("runs") or {}).get("every_minutes"),

@@ -46,7 +46,7 @@ def _overstated(alert: Event, events: list[Event], tolerance: float) -> bool:
             or open_totals(b["open_orders"])[0] > open_totals(v["open_orders"])[0] + tolerance)
 
 
-def _root_cause(alerts: list[Event], window: list[Event], events: list[Event], tolerance: float):
+def _root_cause(alerts: list[Event], window: list[Event], events: list[Event], tolerance: float, watched: bool):
     """First matching rule wins; the order is from the design."""
     def first(*reasons, where=lambda a: True):
         return next((a for a in alerts if a.payload["reason"] in reasons and where(a)), None)
@@ -69,6 +69,14 @@ def _root_cause(alerts: list[Event], window: list[Event], events: list[Event], t
                 "Reconcile against venue-confirmed fills before sizing new orders")
     if a := first("exit_missed", "added_while_exit"):
         return a, "Strategy non-adherence", "Evaluate exit rules before any new entry"
+    if not watched:
+        return alerts[0], *UNCLASSIFIED
+    if a := first("unknown_order"):
+        return a, "Order the agent did not place", "Check who else can trade on this account"
+    if a := first(*LIMITS, "exposure_over_cap"):
+        return a, "Over your limits", "Check how the agent sizes orders, or change the limits"
+    if a := first("order_unpriced"):
+        return a, "Order with no price", "Check the pair, which Kraken gave no price for"
     return alerts[0], *UNCLASSIFIED
 
 
@@ -99,15 +107,40 @@ def _timeline(window: list[Event], start, divergence: Event) -> list[Event]:
     return out
 
 
-def build_incidents(events: list[Event], mandate: Mandate, settings: Settings) -> list[Incident]:
+LIMITS = ("order_too_large", "order_over_cap")
+
+
+def _by_time(alerts: list[Event], settings: Settings) -> list[list[Event]]:
     groups: list[list[Event]] = []
-    for e in events:
-        if e.type != "alert":
-            continue
+    for e in alerts:
         if groups and (e.ts - groups[-1][-1].ts).total_seconds() <= settings.incident_window_s:
             groups[-1].append(e)
         else:
             groups.append([e])
+    return groups
+
+
+def _by_cause(alerts: list[Event], settings: Settings) -> list[list[Event]]:
+    """Alerts about one order belong together, and so does the limit breach that order then causes."""
+    groups: list[list[Event]] = []
+    for e in alerts:
+        recent = [g for g in reversed(groups)
+                  if (e.ts - g[-1].ts).total_seconds() <= settings.incident_window_s]
+        if e.payload["reason"] == "exposure_over_cap":
+            same = next((g for g in recent if any(a.payload["reason"] in LIMITS for a in g)), None)
+        else:
+            same = next((g for g in recent if e.client_order_id
+                         and any(a.client_order_id == e.client_order_id for a in g)), None)
+        if same is None:
+            groups.append([e])
+        else:
+            same.append(e)
+    return groups
+
+
+def build_incidents(events: list[Event], mandate: Mandate, settings: Settings,
+                    by_cause: bool = False) -> list[Incident]:
+    groups = (_by_cause if by_cause else _by_time)([e for e in events if e.type == "alert"], settings)
 
     by_id = {e.event_id: e for e in events}
     incidents, previous_end = [], 0
@@ -115,9 +148,11 @@ def build_incidents(events: list[Event], mandate: Mandate, settings: Settings) -
         end = alerts[-1].seq
         divergences = [by_id[a.payload["divergence_event_id"]] for a in alerts]
         earliest = min([alerts[0], *divergences], key=lambda e: e.seq)
+        # Grouped by cause, incidents can overlap in time, so each shows the surroundings but only its own alerts.
         window = [e for e in events
-                  if previous_end < e.seq <= end and e.ts >= earliest.ts - LOOKBACK]
-        alert, cause, fix = _root_cause(alerts, window, events, settings.tolerance_btc)
+                  if (0 if by_cause else previous_end) < e.seq <= end and e.ts >= earliest.ts - LOOKBACK
+                  and (not by_cause or e.type != "alert" or e in alerts)]
+        alert, cause, fix = _root_cause(alerts, window, events, settings.tolerance_btc, by_cause)
         divergence = by_id[alert.payload["divergence_event_id"]]
         if divergence not in window:
             window = sorted([divergence, *window], key=lambda e: e.seq)

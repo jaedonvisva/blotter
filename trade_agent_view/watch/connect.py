@@ -6,22 +6,23 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shlex
 import sys
 from dataclasses import dataclass, fields
 from pathlib import Path
 
-from ..config import Settings
+from ..config import Settings, load_mandate
 
 TOOL_PERMISSION = "mcp__blotter__report_position"
 MARK = "trade_agent_view.watch.hook"
 EVENTS = ("SessionStart", "SessionEnd", "Stop", "PreToolUse", "PostToolUse", "PostToolUseFailure")
 TOOL_EVENTS = ("PreToolUse", "PostToolUse", "PostToolUseFailure")
 MANDATE = """agent_id: {name}
-instruments: [BTC/USD]
-limits:
-  max_order_usd: 500
-  max_exposure_usd: 2000
+limits:  # every coin on the account counts towards these
+  currency: {currency}
+  max_order: 500
+  max_exposure: 2000
 data:
   max_input_age_seconds: 120
 exit_rules: []
@@ -34,6 +35,14 @@ settings:
 def _listed() -> str:
     d = Settings()
     return "".join(f"  # {f.name}: {json.dumps(getattr(d, f.name))}\n" for f in fields(Settings))
+
+
+def _set_currency(mandate: Path, currency: str) -> None:
+    """Change that one line of a settings file, leaving the rest as the user wrote it."""
+    text, found = re.subn(r"(?m)^([ \t]+currency:[ \t]*)\S+", rf"\g<1>{currency}", mandate.read_text())
+    if not found:
+        text, found = re.subn(r"(?m)^limits:.*$", rf"\g<0>\n  currency: {currency}", text)
+    mandate.write_text(text if found else f"{text}limits:\n  currency: {currency}\n")
 
 
 def default_home() -> Path:
@@ -66,7 +75,7 @@ def _read_json(path: Path) -> dict:
 
 
 def connect(project: Path, workspace: str | None, home: Path, every_minutes: float | None = None,
-            live: bool = False) -> list[Path]:
+            live: bool = False, currency: str | None = None) -> list[Path]:
     project = Path(project).resolve()
     if not project.is_dir():
         raise SystemExit(f"{project} is not a folder")
@@ -94,9 +103,14 @@ def connect(project: Path, workspace: str | None, home: Path, every_minutes: flo
     mcp_path.write_text(json.dumps(mcp, indent=2) + "\n")
     (watch / "config.json").write_text(json.dumps({"project": str(project), "workspace": workspace, "live": live}) + "\n")
     mandate = watch / "mandate.yaml"
+    if every_minutes and currency is None and mandate.exists():
+        currency = load_mandate(mandate).currency  # a new schedule rewrites the file: keep what it was in
     if every_minutes or not mandate.exists():
         runs = f"runs:\n  every_minutes: {every_minutes:g}\n  finish_within_minutes: 15\n" if every_minutes else ""
-        mandate.write_text(MANDATE.format(name=json.dumps(project.name), runs=runs, settings=_listed()))
+        mandate.write_text(MANDATE.format(name=json.dumps(project.name), runs=runs, settings=_listed(),
+                                          currency=(currency or "USD").upper()))
+    elif currency:
+        _set_currency(mandate, currency.upper())
     return [settings_path, mcp_path, mandate]
 
 
